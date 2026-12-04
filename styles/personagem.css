@@ -1360,6 +1360,14 @@
 .multiverso-personagem .mv-combat-economy .mv-combate-acao-turno>span strong {font-size:11px;color:#f6d99f;}
 .multiverso-personagem .mv-combat-economy .mv-combate-acao-turno>span small {font-size:9px;color:#c0b0a0;line-height:1.2;}
 .multiverso-personagem .mv-combat-economy .mv-combate-acao-turno>b {font-size:12px;color:#f3d6a4;white-space:nowrap;}
+.multiverso-personagem .mv-combat-economy {container:mv-action-economy / inline-size;}
+@container mv-action-economy (max-width:720px) {
+  .multiverso-personagem .mv-combat-economy .mv-combate-acoes-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@container mv-action-economy (max-width:360px) {
+  .multiverso-personagem .mv-combat-economy .mv-combate-acoes-grid {grid-template-columns:1fr;}
+}
+
 .multiverso-personagem .mv-combat-empty-inline {color:#b9ab9d;font-size:11px;line-height:1.4;margin:7px 3px 2px;}
 .multiverso-personagem .mv-combat-favorites-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;}
 .multiverso-personagem .mv-combat-fav-card {display:flex;align-items:center;gap:9px;min-width:0;padding:9px 8px;border:1px solid #80613e;border-radius:7px;background:linear-gradient(112deg,#171b24,#22202b);}
