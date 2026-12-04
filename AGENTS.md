@@ -17,3 +17,11 @@
 - Trate o cadeado como proteção dos controles estruturais da ficha de personagem. Preserve as permissões nativas de propriedade, as operações de sessão e as atualizações por macros, documentos e automações.
 - Guarde o enquadramento em uma flag do Actor associada à imagem usada. Preserve o src e os controles nativos de imagem para os módulos de retrato e token.
 - Use o campo nativo sort dos Items de uma única categoria para a ordem visual. Restrinja o arraste à alça da lista e preserve os demais fluxos de arrastar e soltar do Foundry.
+
+## Adaptação de personagens
+
+- Compare o export original com a ficha entregue pelo ID dos Items. Preserve vínculos, perícias-base, impasses, imagens e valores dos Fluxos nos limites aprovados pela mesa.
+- Use uma fonte de bônus por regra. Confira os passivos com o equipamento equipado e guardado. Use traços raciais e Habilidades Gerais nas categorias existentes.
+- Preserve Fluxos deliberadamente zerados. Quando a mesa distinguir um evento de recuperação que o sistema agrupa com outro, registre a recuperação manual para evitar a recarga indevida.
+- Use janelas privadas para escolhas disponíveis ao jogador e deixe a revelação de dados reservados com o mestre. Registre pré-requisitos, decisões de cena e intervenções em execuções externas como manuais quando o motor não puder verificá-los.
+- Entregue dados de campanha e originais em área privada fora da árvore de publicação.
