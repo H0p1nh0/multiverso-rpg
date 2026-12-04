@@ -54,6 +54,42 @@ test('DT do mestre precede a rolagem e duas escolhas distintas só aparecem no s
  }
 });
 
+
+test('executor legado suspende a aplicação até a decisão e cobra apenas a confirmação encerrada',async()=>{
+ const actor={name:'Conjurador',system:{pm_atual:7}};
+ const item={type:'skill',name:'Magia de teste',uuid:'Actor.fonte.Item.elegivel',parent:actor,
+  getFlag:(_scope,key)=>key==='spellProfileV1'?'spell':undefined};
+ const messages=[],events=[];
+ const costs=[{resource:'pm',key:'pm_atual',amount:2}];
+ const {executeWithNativeSpellCheck,checkNativeSpellConfirmation}=await import('../module/spell-interception.mjs');
+ const previous=Object.fromEntries(['game','foundry','ChatMessage'].map(key=>[key,globalThis[key]]));
+ let reply='cancelled';
+ globalThis.game={user:{id:'jogador'},combat:{started:true,scene:{id:'s'},combatant:{id:'a'},round:1,turn:0},
+  users:{activeGM:{id:'mestre',query:async()=>{events.push('janela');return reply;}}}};
+ globalThis.foundry={utils:{randomID:()=> 'abcdefghijklmnopqrstuvwxyz'.slice(0,16),escapeHTML:String}};
+ globalThis.ChatMessage={getSpeaker:()=>({}),create:async data=>messages.push(data)};
+ try{
+  const run=()=>executeWithNativeSpellCheck(item,async()=>{
+    events.push('confirmação');
+    await checkNativeSpellConfirmation(item,costs);
+    events.push('efeitos');
+    return true;
+  },async confirmed=>{
+    actor.system.pm_atual=committedSpellPatch(actor,confirmed)['system.pm_atual'];
+    events.push('débito');
+    return true;
+  });
+  assert.equal(await run(),true);
+  assert.deepEqual(events,['confirmação','janela','débito']);
+  assert.equal(actor.system.pm_atual,5);
+  assert.equal(messages.length,1);
+  events.length=0;reply=null;
+  assert.equal(await run(),true);
+  assert.deepEqual(events,['confirmação','janela','efeitos']);
+  assert.equal(actor.system.pm_atual,5);
+ }finally{Object.assign(globalThis,previous);}
+});
+
 test('Fluxo Extra configurado para descanso intensivo conserva os quatro Fluxos',()=>{
  const system={fluxoextraativo:true,fluxoextranome:'Pontos de Pacto',fluxoextradescansomodo:'intensivo'};
  assert.equal(extraRestResource(system),null);

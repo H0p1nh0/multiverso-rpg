@@ -485,7 +485,10 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                             return requestPrivateChoice(request,target,{title:item.name,reason:activation.label+' · '+target.name,choices:step.choices});
                         }):await runRequest(key,target,requestUniversalChoice,{choices:step.choices});
                         const label=step.choices.find(option=>option.id===id)?.label;
-                        if(label&&!step.privateChoice)(entry.hits??=[]).push('Escolha: '+label);
+                        if(label){
+                            if(step.privateChoice)(entry.privateChoices??=[]).push(label);
+                            else (entry.hits??=[]).push('Escolha: '+label);
+                        }
                         return id;
                     },
                     onFluxChange:()=>{cast.resourceChanged=true;},
@@ -807,6 +810,13 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                             ...(chained?{universalStageResults:recipients.map(entry=>({actorUuid:entry.actor.uuid,steps:Object.fromEntries([...entry.outcomes].filter(([id])=>!activation.steps.some(step=>step.id===id&&step.privateChoice)))}))}:{})}}};
                     if(cast.message)await cast.message.update(data);
                     else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),...data});
+                    const privateChoices=recipients.filter(entry=>entry.privateChoices?.length);
+                    if(privateChoices.length){
+                        await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:[game.user.id],
+                            content:'<section class="mv-chat-effect"><h3>'+escape(item.name)+'</h3>'+privateChoices.map(entry=>
+                                '<p><strong>'+escape(entry.actor.name)+'</strong></p><ul>'+entry.privateChoices.map(label=>'<li>'+escape(label)+'</li>').join('')+'</ul>'
+                            ).join('')+'</section>'});
+                    }
                 }catch(error){console.error('Multiverso | publicar utilização',error);ui.notifications.warn('A habilidade foi utilizada, mas o card não pôde ser publicado.');}
             }
         };
