@@ -1,3 +1,4 @@
+import {isLiveSheetField} from './actor-sheet-view.mjs';
 import {passiveAttributeBonuses} from './passive-attributes.mjs';
 // Visão Geral nativa — reconstruída a partir de ficha-skills.js (legado: montarVisaoGeral,
 // atualizarVisaoGeral, abrirGerenciadorTestes e MV_ATRIBUTOS/PERICIAS_TESTES).
@@ -183,7 +184,7 @@ export function initVisionGeneral(sheet,root,selectTab){
  const actor=sheet.actor;const host=root.querySelector('[data-mv-vision-mount]');if(!host)return;
  host.innerHTML=renderVision(actor);
  host.addEventListener('change',async e=>{
-  const field=e.target.closest('[data-mv-visao-edit]');if(!field)return;
+  const field=e.target.closest('[data-mv-visao-edit]');if(!field||(!sheet.canEditStructure&&!isLiveSheetField(field.dataset.mvVisaoEdit)))return;
   // Sem atributo name: somente o gerenciador da Visão Geral grava estes campos.
   // Isso evita a gravação duplicada pelo listener delegado da ficha nativa.
   try{await saveField(actor,field);}catch(err){console.error('Multiverso | Salvar Visão Geral',err);ui.notifications.error('Não foi possível salvar o campo.');}
@@ -200,8 +201,12 @@ async function openManager(actor,sheet){
  await D.wait({window:{title:'Perícias e Modificadores',resizable:true},content:managerHTML(actor),buttons:[{action:'close',label:'Fechar',default:true}],render:(_event,dialog)=>{
   const host=dialog.element.querySelector('.mv-v-manager');if(!host)return;
   dialog.element.classList.add('mv-v-manager-window');
+  if(!sheet.canEditStructure){
+   host.querySelectorAll('[data-mv-v-test-base]').forEach(field=>field.readOnly=true);
+   host.querySelectorAll('[data-mv-v-toggle]').forEach(button=>button.disabled=true);
+  }
   host.addEventListener('change',async e=>{
-   const field=e.target.closest('[data-mv-v-test-base]');if(!field)return;
+   const field=e.target.closest('[data-mv-v-test-base]');if(!field||!sheet.canEditStructure)return;
    const key=field.dataset.mvVisaoEdit;const n=Number(field.value);if(!Number.isFinite(n))return;
    if(!actor.isOwner&&!game.user.isGM){ui.notifications.warn('Sem permissão para alterar esta ficha.');return;}
    const baseValue=ATTRIBUTE_KEYS.has(key)?n-numeric(passiveAttributeBonuses(actor)[key]):n;
@@ -217,6 +222,7 @@ async function openManager(actor,sheet){
      fav.classList.toggle('is-on',list.includes(key));fav.innerHTML=`<i class="fa-${list.includes(key)?'solid':'regular'} fa-star"></i>`;return;
    }
    const toggle=e.target.closest('[data-mv-v-toggle]');if(toggle){
+     if(!sheet.canEditStructure)return;
      if(!actor.isOwner&&!game.user.isGM){ui.notifications.warn('Sem permissão para alterar esta ficha.');return;}
      const key=toggle.dataset.mvVToggle;const on=!checked(actor,key);await actor.update({[`system.${key}`]:on});toggle.classList.toggle('is-on',on);
      const base=toggle.closest('[data-mv-v-test]')?.dataset.mvVTest;const val=host.querySelector(`[data-mv-v-total="${base}"]`);if(val)val.textContent=signed(testSummary(actor,base).total);return;

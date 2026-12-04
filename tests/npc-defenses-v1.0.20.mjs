@@ -60,5 +60,5 @@ assert.ok(npc.includes('context.npcReactions=reactionStatus(actor)'));
 for(const type of ['bloqueio','esquiva','reacao'])assert.ok(tpl.includes(`data-mv-combate-acao="${type}"`),`controle ${type}`);
 assert.ok(styles.includes('.mv-npc-defenses-grid'));
 assert.ok(JSON.parse(read('system.json')).styles.includes('styles/npc-defenses-v1.0.20.css'));
-assert.ok(['1.0.20','1.1.0-dev','1.1.0'].includes(JSON.parse(read('system.json')).version));
+assert.ok(['1.0.20','1.1.0-dev','1.1.0','1.1.1-dev'].includes(JSON.parse(read('system.json')).version));
 console.log('OK: v1.0.20 — reações sem iniciativa, reset por rodada, armaduras, passivas e rolagem nativa');

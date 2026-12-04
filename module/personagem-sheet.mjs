@@ -1,3 +1,5 @@
+import {applySheetEditingState,availableSheetTab,guardSheetEditing,isLiveSheetField,rememberSheetView,saveSheetView,sheetView} from './actor-sheet-view.mjs';
+import {applyPortraitFrame,openPortraitFrame} from './portrait-frame.mjs';
 import {defenseModifiers} from './combat-native-ui.mjs';
 import {passiveAttributeBonuses} from './passive-attributes.mjs';
 import {reactionStatus} from './reaction-combat.mjs';
@@ -34,6 +36,10 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     form: { template: "systems/multiverso-rpg/templates/personagem.hbs" }
   };
 
+  get canEditStructure() {
+    return this.actor.isOwner&&sheetView(game.user,this.actor).editing===true;
+  }
+
   get title() {
     const actorName = String(this.actor?.name || "Personagem").trim() || "Personagem";
     return `Multiverso RPG • ${actorName}`;
@@ -56,6 +62,7 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
   // Handler registrado para a engrenagem: funciona em qualquer aba da ficha.
   static async _openMultiversoSheetSettings(_event, _button) {
     try {
+      if(!this.canEditStructure)return ui.notifications.info('Abra o cadeado da ficha para alterar as configurações.');
       await openSheetSettings(this.actor, this);
     } catch (error) {
       console.error('Multiverso | Configurações da ficha', error);
@@ -83,7 +90,8 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     context.heroSpecies = identitySpecies;
     context.heroLevel = Math.max(1, Number(this.actor.system?.nivelpersonagem) || 1);
     context.portrait = this.actor.img || 'icons/svg/mystery-man.svg';
-    context.canEditHero = Boolean(this.actor.isOwner || game.user?.isGM);
+    context.canEditHero = this.actor.isOwner;
+    context.editingStructure = this.canEditStructure;
     context.esquivaFinal=Number(context.system.agilidadenumero??0)+Number(context.system.esquivabonus??0)+itemDefenseBonus(this.actor,'esquiva');
     context.bloqueioFinal=Number(context.system.resistencianumero??0)+Number(context.system.bloqueiobonus??0)+itemDefenseBonus(this.actor,'bloqueio');
     const senses=this.actor.getFlag('multiverso-rpg','combatSpecialSensesV1')??{};
@@ -158,21 +166,48 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
   _onRender(context, options) {
     super._onRender(context, options);
     rememberLastActor(this.actor);
-    this.element?.addEventListener("pointerdown",()=>rememberLastActor(this.actor),{capture:true});
+
     // ActorSheetV2 não salva os inputs automaticamente apenas pelo atributo name.
     // Um único listener delegado atende os campos atuais e as futuras abas.
     const root = this.element.querySelector(".mv-native");
-    if (!root) return;
+    if (!root||root===this._mvBoundBody) return;
+    this._mvBoundBody=root;
+    root.addEventListener('pointerdown',()=>rememberLastActor(this.actor),{capture:true});
+    for(const event of ['click','change'])root.addEventListener(event,e=>guardSheetEditing(e,this),{capture:true});
+    const lock=root.querySelector('[data-mv-structure-lock]');
+    lock?.addEventListener('click',async()=>{
+      if(!this.actor.isOwner)return;
+      const editing=!this.canEditStructure;
+      const save=saveSheetView(game.user,this.actor,'editing',editing);
+      applySheetEditingState(this,root);
+      lock.setAttribute('aria-pressed',String(editing));
+      lock.title=editing?'Voltar ao modo de jogo':'Desbloquear edição da ficha';
+      lock.setAttribute('aria-label',lock.title);
+      lock.querySelector('i').classList.toggle('fa-lock',!editing);
+      lock.querySelector('i').classList.toggle('fa-lock-open',editing);
+      root.dispatchEvent(new Event('mv-structure-mode'));
+      try{await save;}
+      catch(error){
+        console.error('Multiverso | Modo da ficha',error);
+        ui.notifications.warn('Não foi possível salvar o modo de edição.');
+        this.render(false);
+      }
+    });
+    const portrait=root.querySelector('.mv-hero-portrait-image');
+    applyPortraitFrame(this.actor,portrait);
+    root.querySelector('[data-mv-portrait-adjust]')?.addEventListener('click',()=>{
+      void openPortraitFrame(this,portrait).catch(error=>ui.notifications.warn(error.message));
+    });
     // Retrato do Actor: FilePicker nativo da versão 14, salvo no documento real.
     root.querySelector('[data-mv-portrait-change]')?.addEventListener('click', async () => {
-      if (!this.actor.isOwner && !game.user?.isGM) return;
+      if (!this.canEditStructure) return;
       try {
         const Picker = foundry.applications.apps.FilePicker.implementation;
         const picker = new Picker({
           type: 'image',
           current: this.actor.img,
           callback: async (path) => {
-            if (path && path !== this.actor.img) await this.actor.update({img: path});
+            if (this.canEditStructure && path && path !== this.actor.img) await this.actor.update({img: path});
           }
         });
         picker.render(true);
@@ -183,7 +218,7 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     });
     const pages = [...root.querySelectorAll("[data-mv-page]")];
     const tabs = [...root.querySelectorAll("[data-mv-tab]")];
-    const selectTab = (tab) => {
+    const selectTab = (tab,remember=true) => {
       for (const page of pages) {
         const active = page.dataset.mvPage === tab;
         page.classList.toggle("is-active", active);
@@ -210,15 +245,17 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
         if(tab==='combate')combatPage.append(rest);
         else nav.after(rest);
       }
+      if(remember&&this._mvActiveTab!==tab)rememberSheetView(this.actor,'tab',tab);
       this._mvActiveTab = tab;
     };
     for (const button of tabs) button.addEventListener("click", () => selectTab(button.dataset.mvTab));
-    selectTab(["combate", "inventario", "habilidades", "efeitos"].includes(this._mvActiveTab) ? this._mvActiveTab : "geral");
+    selectTab(availableSheetTab(sheetView(game.user,this.actor).tab,tabs.map(button=>button.dataset.mvTab),'geral'),false);
     initVisionGeneral(this,root,selectTab);
     bindInventoryUI(this,root);
     bindAbilitiesUI(this,root);
     bindEffectsOverviewUI(this,root);
     bindCombatUi(this,root);
+    applySheetEditingState(this,root);
     root.querySelector('[data-mv-combat-open-effects]')?.addEventListener('click',()=>selectTab('efeitos'));
     root.querySelector('[data-mv-combat-manage-favorites]')?.addEventListener('click',async()=>{
       if(!this.actor.isOwner&&!game.user?.isGM)return ui.notifications.warn('Sem permissão para alterar favoritos.');
@@ -353,6 +390,7 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
       if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement)) return;
       const key = input.name;
       if (!key || (key !== "name" && !key.startsWith("system."))) return;
+      if(!this.actor.isOwner||(!this.canEditStructure&&!isLiveSheetField(key.slice(7))))return;
 
       // Somente campos existentes no modelo são gravados.
       const schema = this.actor.system.schema?.fields ?? {};

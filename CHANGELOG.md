@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — em desenvolvimento
+
+- Ajuste do enquadramento do retrato da ficha de personagem, com arraste, zoom, prévia e restauração.
+- Memória de abas por usuário e Actor, incluindo categorias e detalhes de habilidades e as abas disponíveis da ficha de NPC.
+- Ordenação manual de Skills e Técnicas dentro da categoria, por arraste ou pelas setas com Alt.
+- Modo de jogo com proteção contra alterações estruturais e um cadeado para alternar para o modo de edição da ficha de personagem. Os Fluxos atuais e os controles de sessão continuam disponíveis.
+
 ## 1.1.0 — 2026-12-04
 
 ### Motor Universal

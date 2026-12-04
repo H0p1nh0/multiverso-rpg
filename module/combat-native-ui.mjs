@@ -152,11 +152,11 @@ export function nativeDefenseOutcome(type,total,attack){
  const succeeded=against===null?null:type==='esquiva'?total>against:total>=against;
  return {against,succeeded,partial:against!==null&&!succeeded&&against-total===1};
 }
-export async function editMovement(actor){
+export async function editMovement(actor,{editBase=true}={}){
  const combat=combatActive();if(!combat||!belongsToCombat(actor,combat))throw Error('É necessário participar de um combate iniciado.');
  if(!actor.isOwner&&!game.user.isGM)throw Error('Sem permissão para editar o deslocamento.');
  const s=movementStatus(actor,combat);
- const values=await askDialog(`Deslocamento: ${actor.name}`,`<div class="mv-combate-native-dialog"><p>O restante diminui ao mover o token. A base vem da ficha e dos efeitos ativos.</p><label>Deslocamento restante (m)<input type="number" name="atual" value="${s.remaining}" min="0" step="0.5"></label><label>Deslocamento máximo/base (m)<input type="number" name="max" value="${s.max}" min="0" step="0.5"></label></div>`,'Salvar',(get)=>({atual:Number(get('atual')),max:Number(get('max'))}));
+ const values=await askDialog(`Deslocamento: ${actor.name}`,`<div class="mv-combate-native-dialog"><p>O restante diminui ao mover o token. A base vem da ficha e dos efeitos ativos.</p><label>Deslocamento restante (m)<input type="number" name="atual" value="${s.remaining}" min="0" step="0.5"></label><label>Deslocamento máximo/base (m)<input type="number" name="max" value="${s.max}" min="0" step="0.5" ${editBase?'':'readonly'}></label></div>`,'Salvar',(get)=>({atual:Number(get('atual')),max:editBase?Number(get('max')):s.max}));
  if(!values)return {ok:false,cancelled:true};
  if(!Number.isFinite(values.max)||!Number.isFinite(values.atual)||values.max<0||values.atual<0)throw Error('Valores de deslocamento inválidos.');
  // O campo manual define a base do combate (legado), sem alterar diretamente
@@ -198,7 +198,7 @@ export function bindCombatUi(sheet,root){
    const kind=btn.dataset.mvCombateAcao,type=btn.dataset.mvNativeAcao;
    if(kind==='iniciativa')return void execute(()=>rollCharacterInitiative(actor));
    if(kind==='esquiva'||kind==='bloqueio')return void execute(()=>rollDefense(actor,kind));
-   if(kind==='deslocamento')return void execute(()=>editMovement(actor));
+   if(kind==='deslocamento')return void execute(()=>editMovement(actor,{editBase:sheet.canEditStructure!==false}));
    if(kind==='reacao')return void execute(async()=>{
     if(!combatActive())throw Error('Inicie o combate antes de consumir reações.');
     if(isActionBlocked(actor,'reacao'))throw Error('Uma condição ativa impede Reações.');

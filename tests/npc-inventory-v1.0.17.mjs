@@ -8,7 +8,7 @@ const template=read('templates/npc.hbs');
 const sheet=read('module/npc-sheet.mjs');
 const inventory=read('module/inventory-ui.mjs');
 const css=read('styles/npc-v1.0.18.css');
-assert.ok(['1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0'].includes(manifest.version));
+assert.ok(['1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev'].includes(manifest.version));
 assert.ok(manifest.styles.includes('styles/npc-v1.0.18.css'));
 assert.ok(template.includes('data-npc-tab="inventario"'));
 assert.ok(template.includes('data-npc-panel="inventario" hidden'));
@@ -19,7 +19,7 @@ assert.ok(template.indexOf('data-npc-tab="combate"')<template.indexOf('data-npc-
 assert.ok(template.indexOf('data-npc-tab="inventario"')<template.indexOf('data-npc-tab="relacionamentos"'));
 assert.ok(sheet.includes("import {bindInventoryUI} from './inventory-ui.mjs'"));
 assert.ok(sheet.includes("if(canEdit && !(this instanceof MultiversoNPCCreationSheet)) bindInventoryUI(this,root)"));
-assert.ok(sheet.includes("['combate','inventario','apoio','relacionamentos']"));
+for(const tab of ['combate','inventario','apoio','relacionamentos']) assert.ok(template.includes(`data-npc-tab="${tab}"`));
 assert.ok(css.includes('.mv-npc-panel[data-npc-panel="inventario"] {display:none!important;}'));
 assert.ok(inventory.includes("const isNPC=actor.type==='npc'"));
 assert.ok(inventory.includes("actor.system?.forcanumero"));

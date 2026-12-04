@@ -10,6 +10,7 @@
     <button type="button" class="mv-hero-portrait-button" data-mv-portrait-change {{#unless canEditHero}}disabled{{/unless}} title="Escolher o retrato do personagem">
       <i class="fa-solid fa-image" aria-hidden="true"></i> ALTERAR RETRATO
     </button>
+    {{#if canEditHero}}<button type="button" class="mv-portrait-adjust-button" data-mv-portrait-adjust title="Ajustar enquadramento do retrato" aria-label="Ajustar enquadramento do retrato"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i></button>{{/if}}
   </div>
   <div class="mv-hero-information">
     <div class="mv-hero-name-row">
@@ -30,7 +31,7 @@
     </div>
   </div>
 </section>
-<nav class="mv-tabs-nav" aria-label="Abas da ficha"><button type="button" class="mv-tab-button is-active" data-mv-tab="geral">Visão Geral</button><button type="button" class="mv-tab-button" data-mv-tab="combate">Combate</button><button type="button" class="mv-tab-button" data-mv-tab="inventario">Inventário</button><button type="button" class="mv-tab-button" data-mv-tab="habilidades">Habilidades</button><button type="button" class="mv-tab-button" data-mv-tab="efeitos">Efeitos</button></nav>
+<nav class="mv-tabs-nav" aria-label="Abas da ficha"><button type="button" class="mv-tab-button is-active" data-mv-tab="geral">Visão Geral</button><button type="button" class="mv-tab-button" data-mv-tab="combate">Combate</button><button type="button" class="mv-tab-button" data-mv-tab="inventario">Inventário</button><button type="button" class="mv-tab-button" data-mv-tab="habilidades">Habilidades</button><button type="button" class="mv-tab-button" data-mv-tab="efeitos">Efeitos</button>{{#if canEditHero}}<button type="button" class="mv-structure-lock" data-mv-structure-lock aria-pressed="{{editingStructure}}" title="{{#if editingStructure}}Voltar ao modo de jogo{{else}}Desbloquear edição da ficha{{/if}}" aria-label="{{#if editingStructure}}Voltar ao modo de jogo{{else}}Desbloquear edição da ficha{{/if}}"><i class="fa-solid {{#if editingStructure}}fa-lock-open{{else}}fa-lock{{/if}}" aria-hidden="true"></i></button>{{/if}}</nav>
 <section class="mv-rest-global" aria-label="Interlúdios do personagem">
   <div class="mv-rest-heading" aria-hidden="true"><span></span><h3>INTERLÚDIOS</h3><span></span></div>
   <div class="mv-rest-actions"><button type="button" class="mv-rest-button mv-rest-short" data-mv-rest="curto"><i class="fa-solid fa-mug-hot" aria-hidden="true"></i><span><strong>DESCANSO CURTO</strong><small>30 min a 1 h • recuperação parcial</small></span></button><button type="button" class="mv-rest-button mv-rest-intensive" data-mv-rest="intensivo"><i class="fa-solid fa-moon" aria-hidden="true"></i><span><strong>DESCANSO INTENSIVO</strong><small>PV, PM e STA completos + 1d12 SAN</small></span></button></div>

@@ -1,3 +1,5 @@
+import {applySheetEditingState,availableSheetTab,rememberSheetView,sheetView} from './actor-sheet-view.mjs';
+import {bindAbilityOrder,canSortAbilities,compareAbilities} from './ability-order.mjs';
 import {sourceForTrait,hasActiveTraitEffects,activateTraitEffects,deleteTraitEffects,isTraitEffectSource} from './trait-effect-links.mjs';
 // Painel de Habilidades v0.2.27 — Descrição/Efeitos separados, edição de imagem e atalhos visíveis.
 // Execução de Skills/Técnicas delegada integralmente ao executor aprovado.
@@ -86,11 +88,11 @@ async function toggleFavorite(actor,item){
   }else await item.setFlag(NS,'abilityFavoriteV1',!favorite);
 }
 function badge(label,style=''){return `<span class="mv-ab-badge ${style}">${ESC(label)}</span>`;}
-function itemRow(actor,item,selected){
+function itemRow(actor,item,selected,orderable){
   const s=summary(item);
   const star=isFavorite(actor,item);
   const disadvantage=isDisadvantage(item);
-  return `<article class="mv-ab-entry ${item.id===selected?'is-selected':''} ${disadvantage?'is-disadvantage':''}" data-mv-ab-select="${ESC(item.id)}" tabindex="0" role="button" aria-label="Selecionar ${ESC(item.name)}">
+  return `<article class="mv-ab-entry ${item.id===selected?'is-selected':''} ${disadvantage?'is-disadvantage':''}" data-mv-ab-select="${ESC(item.id)}" tabindex="0" role="button" aria-label="Selecionar ${ESC(item.name)}">${orderable?`<button type="button" draggable="true" class="mv-ab-sort" data-mv-ab-sort="${ESC(item.id)}" title="Arraste para reordenar ou use Alt + seta" aria-label="Reordenar ${ESC(item.name)}"><i class="fa-solid fa-grip-vertical" aria-hidden="true"></i></button>`:''}
     <button type="button" class="mv-ab-star ${star?'is-on':''}" data-mv-ab-favorite="${ESC(item.id)}" title="${star?'Remover dos favoritos':'Favoritar'}"><i class="fa-${star?'solid':'regular'} fa-star"></i></button>
     <img src="${ESC(item.img||'icons/svg/item-bag.svg')}" alt=""/>
     <div class="mv-ab-entry-info"><strong>${ESC(item.name)}</strong><div>${badge(itemLabel(item),disadvantage?'negative':'')}${s.level?`<small>Nível ${ESC(s.level)}</small>`:''}</div><small>${s.cost?'Custo: '+ESC(s.cost):s.description?ESC(s.description.slice(0,90)):'Sem descrição cadastrada.'}</small></div>
@@ -185,7 +187,8 @@ async function changeAbilityImage(actor,item,sheet){
 export function bindAbilitiesUI(sheet,root){
   const mount=root.querySelector('[data-mv-abilities-mount]');if(!mount)return;
   const actor=sheet.actor;
-  const state=sheet._mvAbilitiesUiState ??= {tab:'skill',type:'todos',query:'',favorites:false,selected:null,detailTab:'descricao'};
+  const preferred=sheetView(game.user,actor);
+  const state=sheet._mvAbilitiesUiState ??= {tab:availableSheetTab(preferred.abilityTab,Object.keys(TABS),'skill'),type:'todos',query:'',favorites:false,selected:preferred.abilityItem??null,detailTab:availableSheetTab(preferred.abilityDetail,['descricao','efeitos'],'descricao')};
   if(!TABS[state.tab])state.tab='skill';
   if(!['descricao','efeitos'].includes(state.detailTab))state.detailTab='descricao';
   const currentItems=()=>Array.from(actor.items??[]).filter(i=>listTypes.has(i.type)&&i.getFlag?.(NS,'manualEffectSourceV1')!==true&&i.getFlag?.(NS,'itemEffectSourceV1')!==true&&i.getFlag?.(NS,'itemCastCloneV1')!==true&&i.getFlag?.(NS,'itemAbilityTemplateV1')!==true&&!isTraitEffectSource(i));
@@ -195,12 +198,20 @@ export function bindAbilitiesUI(sheet,root){
     const all=currentItems();
     const items=all.filter(i=>itemTab(i)===state.tab);
     const filtered=items.filter(i=>(state.type==='todos'||(state.type==='vantagem'?!isDisadvantage(i)&&i.type!== 'especie':state.type==='desvantagem'?isDisadvantage(i):state.type==='habclasse'?['habilidadeClasse','habilidadeSubclasse'].includes(i.type):i.type===state.type))&&(!state.favorites||isFavorite(actor,i))&&i.name.toLocaleLowerCase('pt-BR').includes(state.query.toLocaleLowerCase('pt-BR')));
-    filtered.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+    filtered.sort(compareAbilities);
     if(state.selected&&!filtered.some(i=>i.id===state.selected))state.selected=null;
     const selected=all.find(i=>i.id===state.selected)??null;
     const filters=state.tab==='skill'?[['todos','Todas as skills']]:state.tab==='tecnica'?[['todos','Todas as técnicas']]:state.tab==='classe'?[['todos','Todos os registros'],['habclasse','Habilidades de Classe/Subclasse'],['classe','Classes'],['subclasse','Subclasses']]:state.tab==='especie'?[['todos','Todos os traços'],['especie','Espécie'],['vantagem','Vantagens de Espécie'],['desvantagem','Desvantagens de Espécie']]:[['todos','Todas as características'],['vantagem','Vantagens Gerais'],['desvantagem','Desvantagens Gerais']];
-    mount.innerHTML=`<div class="mv-abilities-v224 mv-ab-group-${state.tab}"><nav class="mv-ab-tabs" aria-label="Categorias de habilidades">${Object.entries(TABS).map(([key,title])=>`<button type="button" data-mv-ab-tab="${key}" class="${state.tab===key?'is-active':''}">${ESC(title)}</button>`).join('')}</nav><div class="mv-ab-columns"><section class="mv-ab-list-pane"><div class="mv-ab-title-row"><h3>${ESC(TABS[state.tab])}</h3><button type="button" class="mv-ab-create" data-mv-ab-create title="Criar registro"><i class="fa-solid fa-plus"></i> Criar</button></div><div class="mv-ab-list-tools"><input type="search" data-mv-ab-search placeholder="Buscar habilidade..." value="${ESC(state.query)}" aria-label="Buscar habilidade"/><select data-mv-ab-filter aria-label="Filtrar tipos">${options(filters,state.type)}</select><label class="mv-ab-only-faves"><input data-mv-ab-onlyfav type="checkbox" ${state.favorites?'checked':''}/> <i class="fa-solid fa-star"></i> Somente favoritas</label></div><div class="mv-ab-entries">${filtered.length?filtered.map(i=>itemRow(actor,i,state.selected)).join(''):'<div class="mv-ab-list-empty">Nenhum registro encontrado neste filtro.</div>'}</div><div class="mv-ab-list-footer">${filtered.length} ${filtered.length===1?'registro':'registros'} • ${state.tab==='skill'?'Skills':state.tab==='tecnica'?'Técnicas':state.tab==='classe'?'Registros de Classe e Subclasse':state.tab==='especie'?'Traços da Espécie':'Vantagens e Desvantagens Gerais'} </div></section><section class="mv-ab-detail-pane">${details(actor,selected,state.detailTab)}</section></div></div>`;
+    mount.innerHTML=`<div class="mv-abilities-v224 mv-ab-group-${state.tab}"><nav class="mv-ab-tabs" aria-label="Categorias de habilidades">${Object.entries(TABS).map(([key,title])=>`<button type="button" data-mv-ab-tab="${key}" class="${state.tab===key?'is-active':''}">${ESC(title)}</button>`).join('')}</nav><div class="mv-ab-columns"><section class="mv-ab-list-pane"><div class="mv-ab-title-row"><h3>${ESC(TABS[state.tab])}</h3><button type="button" class="mv-ab-create" data-mv-ab-create title="Criar registro"><i class="fa-solid fa-plus"></i> Criar</button></div><div class="mv-ab-list-tools"><input type="search" data-mv-ab-search placeholder="Buscar habilidade..." value="${ESC(state.query)}" aria-label="Buscar habilidade"/><select data-mv-ab-filter aria-label="Filtrar tipos">${options(filters,state.type)}</select><label class="mv-ab-only-faves"><input data-mv-ab-onlyfav type="checkbox" ${state.favorites?'checked':''}/> <i class="fa-solid fa-star"></i> Somente favoritas</label></div><div class="mv-ab-entries">${filtered.length?filtered.map(i=>itemRow(actor,i,state.selected,sheet.canEditStructure&&canSortAbilities(state.tab))).join(''):'<div class="mv-ab-list-empty">Nenhum registro encontrado neste filtro.</div>'}</div><div class="mv-ab-list-footer">${filtered.length} ${filtered.length===1?'registro':'registros'} • ${state.tab==='skill'?'Skills':state.tab==='tecnica'?'Técnicas':state.tab==='classe'?'Registros de Classe e Subclasse':state.tab==='especie'?'Traços da Espécie':'Vantagens e Desvantagens Gerais'} </div></section><section class="mv-ab-detail-pane">${details(actor,selected,state.detailTab)}</section></div></div>`;
+    applySheetEditingState(sheet,mount);
   };
+  const selectItem=id=>{
+    state.selected=state.selected===id?null:id;
+    rememberSheetView(actor,'abilityItem',state.selected);
+    render();
+  };
+  bindAbilityOrder(sheet,mount,currentItems);
+  root.addEventListener('mv-structure-mode',render);
   render();
   mount.addEventListener('input',event=>{
     const el=event.target;
@@ -222,12 +233,13 @@ export function bindAbilitiesUI(sheet,root){
     if(el.matches('[data-mv-ab-onlyfav]')){state.favorites=el.checked;state.selected=null;state.detailTab='descricao';render();}
   });
   mount.addEventListener('click',async event=>{
+    if(event.target.closest('[data-mv-ab-sort]'))return;
     const target=event.target.closest('[data-mv-ab-tab],[data-mv-ab-create],[data-mv-ab-select],[data-mv-ab-favorite],[data-mv-ab-edit],[data-mv-ab-delete],[data-mv-ab-use],[data-mv-ab-test],[data-mv-ab-share],[data-mv-ab-change-image],[data-mv-ab-detail-tab],[data-mv-ab-effect-use]');
     if(!target)return;
     const action=(key)=>target.hasAttribute('data-mv-ab-'+key);
-    if(action('tab')){state.tab=target.dataset.mvAbTab;state.type='todos';state.query='';state.selected=null;state.favorites=false;state.detailTab='descricao';render();return;}
-    if(action('select')){state.selected=state.selected===target.dataset.mvAbSelect?null:target.dataset.mvAbSelect;state.detailTab='descricao';render();return;}
-    if(action('detail-tab')){state.detailTab=target.dataset.mvAbDetailTab==='efeitos'?'efeitos':'descricao';render();return;}
+    if(action('tab')){const tab=target.dataset.mvAbTab;if(state.tab===tab)return;state.tab=tab;rememberSheetView(actor,'abilityTab',tab);state.type='todos';state.query='';state.selected=null;state.favorites=false;render();return;}
+    if(action('select')){selectItem(target.dataset.mvAbSelect);return;}
+    if(action('detail-tab')){state.detailTab=target.dataset.mvAbDetailTab==='efeitos'?'efeitos':'descricao';rememberSheetView(actor,'abilityDetail',state.detailTab);render();return;}
     if(target.disabled)return;
     target.disabled=true;
     try{
@@ -261,6 +273,6 @@ export function bindAbilitiesUI(sheet,root){
     finally{if(target.isConnected)target.disabled=false;}
   });
   mount.addEventListener('keydown',event=>{
-    if((event.key==='Enter'||event.key===' ')&&event.target.matches('[data-mv-ab-select]')){event.preventDefault();state.selected=state.selected===event.target.dataset.mvAbSelect?null:event.target.dataset.mvAbSelect;state.detailTab='descricao';render();}
+    if((event.key==='Enter'||event.key===' ')&&event.target.matches('[data-mv-ab-select]')){event.preventDefault();selectItem(event.target.dataset.mvAbSelect);}
   });
 }

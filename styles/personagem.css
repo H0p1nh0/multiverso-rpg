@@ -3018,3 +3018,38 @@
 .mv-cast-outcome.is-success { color: #bce1b8; }
 .mv-cast-outcome.is-failure { color: #ffb9a7; }
 .mv-cast-effects { display: grid; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid #705a3e; }
+
+/* Ajustes da ficha: controles locais, sem alterar a imagem usada pelo Foundry. */
+.multiverso-personagem .mv-structure-lock,
+.multiverso-personagem .mv-portrait-adjust-button,
+.multiverso-personagem .mv-ab-sort {
+  align-self:center;min-width:28px;min-height:28px;padding:3px 6px;
+  display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid #8b6a42;border-radius:5px;background:#211a18;color:#f2d29b;
+}
+.multiverso-personagem .mv-structure-lock {margin-inline-start:auto;flex:0 0 auto;}
+.multiverso-personagem .mv-structure-lock[aria-pressed="true"] {border-color:#dec181;background:#423221;}
+.multiverso-personagem .mv-portrait-adjust-button {position:absolute;z-index:4;inset:12px 12px auto auto;}
+.multiverso-personagem .mv-ab-sort {cursor:grab;flex:0 0 28px;}
+.multiverso-personagem .mv-ab-sort:active {cursor:grabbing;}
+.multiverso-personagem .mv-ab-entry[data-mv-drop="before"] {box-shadow:0 -2px #edc784;}
+.multiverso-personagem .mv-ab-entry[data-mv-drop="after"] {box-shadow:0 2px #edc784;}
+.multiverso-personagem :is(.mv-structure-lock,.mv-ab-sort,.mv-portrait-adjust-button):focus-visible {
+  outline:2px solid #f2d29b;outline-offset:2px;
+}
+.multiverso-personagem .mv-portrait-adjust-button:disabled {opacity:.5;}
+.multiverso-personagem .mv-hero-portrait-button:disabled {pointer-events:none;}
+.application.dialog:has(.mv-portrait-adjust) {
+  background:#211a18;color:#f2d29b;border:1px solid #8b6a42;
+}
+.mv-portrait-adjust {display:grid;justify-items:center;gap:.7rem;color:#f2d29b;}
+.mv-portrait-preview {
+  overflow:hidden;position:relative;width:min(100%,calc(310px * var(--mv-portrait-ratio)));
+  aspect-ratio:var(--mv-portrait-ratio);border-radius:6px;outline:1px solid #b28b54;
+  touch-action:none;cursor:grab;background:#17141a;
+}
+.mv-portrait-preview:active {cursor:grabbing;}
+.mv-portrait-preview:focus-visible {outline:2px solid #f2d29b;}
+.mv-portrait-preview img {position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover;pointer-events:none;}
+.mv-portrait-zoom {display:grid;grid-template-columns:1fr auto;gap:.3rem;width:min(100%,320px);}
+.mv-portrait-zoom input {grid-column:1/-1;accent-color:#bc9255;}

@@ -1,3 +1,4 @@
+import {applySheetEditingState} from './actor-sheet-view.mjs';
 import {bondRows,requestBondEnd} from './creature-bonds.mjs';
 import {bringSummonToScene,requestSummonEnd,summonOverview} from './universal-summons.mjs';
 import {woundTotal} from './universal-links.mjs';
@@ -216,7 +217,7 @@ function detailEntry(actor,entry){
       ${legacyActive?'<p class="mv-ef-legacy-warning"><i class="fa-solid fa-triangle-exclamation"></i> A versão antiga ainda está ativa. Seus modificadores ficam protegidos contra duplicação.</p>':''}
       ${(item.getFlag(NS,'legacyNotes')??[]).map(note=>`<p class="mv-ef-legacy-warning">${esc(note)}</p>`).join('')}
       
-      <div class="mv-ef-actions"><button type="button" data-mv-ef-edit="${esc(entry.key)}"><i class="fa-solid fa-folder-open"></i> Abrir</button><button type="button" data-mv-ef-share="${esc(entry.key)}"><i class="fa-solid fa-comment-dots"></i> Enviar</button><button type="button" class="mv-ef-danger" data-mv-ef-end="${esc(entry.key)}"><i class="fa-solid fa-trash"></i> Excluir</button></div>
+      <div class="mv-ef-actions"><button type="button" data-mv-ef-edit="${esc(entry.key)}"><i class="fa-solid fa-folder-open"></i> Abrir</button><button type="button" data-mv-ef-share="${esc(entry.key)}"><i class="fa-solid fa-comment-dots"></i> Enviar</button><button type="button" class="mv-ef-danger" data-mv-ef-source-delete data-mv-ef-end="${esc(entry.key)}"><i class="fa-solid fa-trash"></i> Excluir</button></div>
     </article>`;
   }
   const flag=ae?.flags?.[NS]??{};
@@ -327,6 +328,7 @@ export function bindEffectsOverviewUI(sheet,root){
         <div class="mv-ef-tools"><input type="search" data-mv-ef-search value="${esc(state.query)}" placeholder="Buscar efeito..." aria-label="Buscar efeito"/><select data-mv-ef-filter aria-label="Filtrar efeitos">${options.map(([id,name])=>`<option value="${esc(id)}" ${state.filter===id?'selected':''}>${name} (${id==='todos'?all.length:count(id)})</option>`).join('')}</select></div>
         <div class="mv-ef-rows">${visible.length?visible.map(e=>`<button type="button" class="mv-ef-effect ${e.key===state.selected?'is-selected':''}" data-mv-ef-select="${esc(e.key)}" aria-pressed="${e.key===state.selected}"><img src="${esc(e.img)}" alt="Imagem do efeito"/><span class="mv-ef-effect-content"><span class="mv-ef-effect-top"><strong>${esc(e.name)}</strong><span class="mv-ef-effect-chip">${esc(e.category)}</span></span><small>${esc(e.source)}</small></span><span class="mv-ef-effect-side"><span class="mv-ef-effect-state">${esc(e.status||'Ativo')}</span><small>${esc(e.duration)}</small><i class="fa-solid fa-chevron-right"></i></span></button>`).join(''):'<div class="mv-ef-no-results"><i class="fa-solid fa-circle-check"></i> Nenhum efeito encontrado neste filtro.</div>'}</div></section>
         <section class="mv-ef-panel mv-ef-detail">${detailEntry(actor,detail)}</section></div></div>`;
+    applySheetEditingState(sheet,mount);
   };
   render();
   mount.addEventListener('input',event=>{
@@ -346,7 +348,7 @@ export function bindEffectsOverviewUI(sheet,root){
   mount.addEventListener('click',async event=>{
     const button=event.target.closest('[data-mv-ef-select],[data-mv-ef-share],[data-mv-ef-end],[data-mv-ef-add],[data-mv-ef-edit],[data-mv-ef-photo],[data-mv-ef-trigger],[data-mv-ef-bring]');
     if(!button||button.disabled)return;
-    if(button.hasAttribute('data-mv-ef-photo')||(button.hasAttribute('data-mv-ef-select')&&event.target.closest('img'))){
+    if(button.hasAttribute('data-mv-ef-photo')||(sheet.canEditStructure&&button.hasAttribute('data-mv-ef-select')&&event.target.closest('img'))){
       const key=button.dataset.mvEfPhoto??button.dataset.mvEfSelect,entry=rows(actor).find(x=>x.key===key);
       if(entry?.sourceItem||entry?.activeEffect?.getFlag?.(NS,'manualOverviewEffectV1')){
         try{await changeImage(sheet,entry);}catch(error){ui.notifications.error(error.message);}return;

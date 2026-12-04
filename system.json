@@ -2,10 +2,9 @@
   "id": "multiverso-rpg",
   "title": "Multiverso RPG",
   "description": "Sistema Multiverso RPG para Foundry VTT 14.",
-  "version": "1.1.0",
+  "version": "1.1.1-dev",
   "url": "https://github.com/H0p1nh0/multiverso-rpg",
   "manifest": "https://github.com/H0p1nh0/multiverso-rpg/releases/latest/download/system.json",
-  "download": "https://github.com/H0p1nh0/multiverso-rpg/releases/download/v1.1.0/multiverso-rpg.zip",
   "compatibility": {
     "minimum": "14",
     "verified": "14.369",

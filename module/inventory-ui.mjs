@@ -1,3 +1,4 @@
+import {applySheetEditingState} from './actor-sheet-view.mjs';
 import {capacityFactor} from "./condition-mechanics.mjs";
 import {itemMotorConfig,useItemMotor,cleanupItemMotor} from './item-motor.mjs';
 import {sourceForItem,deleteItemSource,activateItemEffects,hasActivatedItemEffects,hasItemEffects} from './item-effect-links.mjs';
@@ -82,13 +83,13 @@ async function askCreate(actor){
   const [item] = await actor.createEmbeddedDocuments('Item',[{name:result.name,type:'equipamento',system:{categoria:result.category,quantidade:1,peso:0,props:{capacidadeExtra:0}}}]);
   return item;
 }
-async function askCurrency(actor, existing){
+async function askCurrency(actor, existing,{editName=true}={}){
   if(!owned(actor)) return;
-  const result=await choose({window:{title:existing?'Editar moeda':'Adicionar moeda'},content:`<div class="mv-inventory-prompt"><label>Nome da moeda<input data-mv-currency-name type="text" maxlength="42" value="${esc(existing?.name??'')}" placeholder="Ex.: Dracmas, Cristais, Créditos" /></label><label>Quantidade<input data-mv-currency-amount type="number" min="0" step="1" value="${existing?.amount??0}" /></label></div>`,buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'save',label:'Salvar',default:true,callback:(_e,b,d)=>({name:d.element.querySelector('[data-mv-currency-name]')?.value?.trim(),amount:Number(d.element.querySelector('[data-mv-currency-amount]')?.value)})}],rejectClose:false});
+  const result=await choose({window:{title:existing?'Editar moeda':'Adicionar moeda'},content:`<div class="mv-inventory-prompt"><label>Nome da moeda<input data-mv-currency-name type="text" maxlength="42" value="${esc(existing?.name??'')}" ${editName?'':'readonly'} placeholder="Ex.: Dracmas, Cristais, Créditos" /></label><label>Quantidade<input data-mv-currency-amount type="number" min="0" step="1" value="${existing?.amount??0}" /></label></div>`,buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'save',label:'Salvar',default:true,callback:(_e,b,d)=>({name:d.element.querySelector('[data-mv-currency-name]')?.value?.trim(),amount:Number(d.element.querySelector('[data-mv-currency-amount]')?.value)})}],rejectClose:false});
   if(!result) return;
   if(!result.name || !Number.isSafeInteger(result.amount) || result.amount<0) return ui.notifications.warn('Informe um nome e uma quantidade inteira válida.');
   const list=currencyList(actor);
-  const next=existing ? list.map(x=>x.id===existing.id?{...x,name:result.name,amount:result.amount}:x) : [...list,{id:foundry.utils.randomID(),name:result.name,amount:result.amount}];
+  const next=existing ? list.map(x=>x.id===existing.id?{...x,name:editName?result.name:x.name,amount:result.amount}:x) : [...list,{id:foundry.utils.randomID(),name:result.name,amount:result.amount}];
   await actor.setFlag(NS,'inventoryCurrenciesV1',next);
 }
 async function removeCurrency(actor,id){
@@ -303,6 +304,7 @@ export function bindInventoryUI(sheet,root){
       <div class="mv-inv-body ${hasSelection?'has-detail':'no-detail'}"><div class="mv-inventory-groups">${categories}</div>${hasSelection?`<aside class="mv-inventory-detail" aria-label="Itens selecionados">${selectedItems.length>1?selectionDetail:detailsMarkup(selected)}</aside>`:''}</div>
       <footer class="mv-inv-footer"><div class="mv-inv-footer-status"><strong>CARGA</strong><span>${data.weight<=data.max?'Dentro da capacidade':'Acima da capacidade'}</span><small>${data.items.length} itens cadastrados • sem limite por categoria</small></div><div class="mv-inv-bulk"><strong>AÇÕES RÁPIDAS <small>${selectedItems.length===1?esc(selected.name):selectedItems.length>1?selectedItems.length+' itens selecionados':'nenhum item selecionado'}</small></strong><div><button data-mv-inv-selected="use" ${hasSelection?'':'disabled'}>Usar</button><button data-mv-inv-selected="store" ${hasSelection?'':'disabled'}>${selectedItems.some(i=>!i.system?.equipado)?'Equipar':'Guardar'}</button><button data-mv-inv-selected="transfer" ${hasSelection?'':'disabled'}>Transferir</button><button data-mv-inv-selected="discard" ${hasSelection?'':'disabled'}>Descartar</button></div></div></footer>
       </div>`;
+    applySheetEditingState(sheet,mount);
   };
   let searchTimer=null;
   const rerender=()=>render();
@@ -350,7 +352,7 @@ export function bindInventoryUI(sheet,root){
       if(button.hasAttribute('data-mv-inv-storage-extra')){ await askStorageBonus(actor); sheet.render(false); return; }
       if(button.hasAttribute('data-mv-inv-create')){ const item=await askCreate(actor); if(item){state.selected=item.id;state.selectedIds=[item.id];} sheet.render(false); return; }
       if(button.hasAttribute('data-mv-inv-currency-add')){ await askCurrency(actor); sheet.render(false); return; }
-      if(button.hasAttribute('data-mv-inv-currency-edit')){ const c=currencyList(actor).find(x=>x.id===button.dataset.mvInvCurrencyEdit); if(!c) return; const result=await choose({window:{title:esc(c.name)},content:`<p>Deseja editar ou remover este tipo de moeda?</p>`,buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'delete',label:'Remover',callback:()=> 'delete'},{action:'edit',label:'Editar',default:true,callback:()=> 'edit'}],rejectClose:false}); if(result==='delete') await removeCurrency(actor,c.id); if(result==='edit') await askCurrency(actor,c); sheet.render(false); return; }
+      if(button.hasAttribute('data-mv-inv-currency-edit')){ const c=currencyList(actor).find(x=>x.id===button.dataset.mvInvCurrencyEdit); if(!c) return; const result=await choose({window:{title:esc(c.name)},content:`<p>Deseja editar ou remover este tipo de moeda?</p>`,buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},...(sheet.canEditStructure===false?[]:[{action:'delete',label:'Remover',callback:()=> 'delete'}]),{action:'edit',label:'Editar',default:true,callback:()=> 'edit'}],rejectClose:false}); if(result==='delete'&&sheet.canEditStructure!==false) await removeCurrency(actor,c.id); if(result==='edit') await askCurrency(actor,c,{editName:sheet.canEditStructure!==false}); sheet.render(false); return; }
       if(button.hasAttribute('data-mv-inv-selected')){
         const currents=(state.selectedIds??[]).map(id=>actor.items.get(id)).filter(i=>i?.type==='equipamento');
         if(!currents.length)return;

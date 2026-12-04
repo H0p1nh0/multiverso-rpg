@@ -1,3 +1,4 @@
+import {availableSheetTab,rememberSheetView,sheetView} from './actor-sheet-view.mjs';
 import {bondRows,requestBondEnd} from './creature-bonds.mjs';
 import {defenseModifiers} from './combat-native-ui.mjs';
 import {NPC_CATEGORIES,NPC_ATTRIBUTES,NPC_SKILLS,npcBuild,npcDefaultAttributes} from './npc-rules.mjs';
@@ -296,8 +297,14 @@ export class MultiversoNPCSheet extends HandlebarsApplicationMixin(ActorSheetV2)
       root.querySelectorAll('[data-npc-tab]').forEach(el=>{const active=el.dataset.npcTab===tab;el.classList.toggle('is-active',active);el.setAttribute('aria-selected',String(active));});
       root.querySelectorAll('[data-npc-panel]').forEach(el=>{el.hidden=el.dataset.npcPanel!==tab;});
     };
-    root.querySelectorAll('[data-npc-tab]').forEach(el=>el.addEventListener('click',()=>switchTab(el.dataset.npcTab)));
-    switchTab(this instanceof MultiversoNPCCreationSheet?'criacao':(['combate','inventario','apoio','relacionamentos'].includes(this._npcTab)?this._npcTab:'combate'));
+    const tabs=Array.from(root.querySelectorAll('[data-npc-tab]'));
+    tabs.forEach(el=>el.addEventListener('click',()=>{
+      const tab=el.dataset.npcTab;
+      if(tab!==this._npcTab)rememberSheetView(this.actor,'npcTab',tab);
+      switchTab(tab);
+    }));
+    switchTab(this instanceof MultiversoNPCCreationSheet?'criacao':
+      availableSheetTab(sheetView(game.user,this.actor).npcTab,tabs.map(el=>el.dataset.npcTab),'combate'));
     // Inventário nativo compartilhado com a ficha de personagem: mesmos Itens
     // e mesmo Motor de Efeitos, sem criar registros paralelos para NPCs.
     if(canEdit && !(this instanceof MultiversoNPCCreationSheet)) bindInventoryUI(this,root);
