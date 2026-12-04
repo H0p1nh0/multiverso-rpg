@@ -1,3 +1,4 @@
+import {defenseModifiers} from './combat-native-ui.mjs';
 import {passiveAttributeBonuses} from './passive-attributes.mjs';
 import {reactionStatus} from './reaction-combat.mjs';
 import {actionStatus} from './action-economy.mjs';
@@ -90,6 +91,11 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     const combatant=[...(game.combat?.combatants??[])].find(c=>c.actorId===this.actor.id);
     const agilityInitiative=Number(this.actor.system?.agilidadenumero??0);
     context.combatInitiative=combatant?.initiative!=null ? combatant.initiative : `${agilityInitiative>=0?'+':''}${agilityInitiative}`;
+    const dodgeModifiers=defenseModifiers(this.actor,'esquiva'),blockModifiers=defenseModifiers(this.actor,'bloqueio');
+    context.esquivaFinal+=dodgeModifiers.delta;
+    context.bloqueioFinal+=blockModifiers.delta;
+    context.esquivaSources=dodgeModifiers.sources.join(', ');
+    context.bloqueioSources=blockModifiers.sources.join(', ');
     context.combatLegacy = combatUiContext(this.actor);
     context.combatReactions = reactionStatus(this.actor);
     context.combatActions = Object.fromEntries(['acao','movimento','bonus'].map(id=>[id,actionStatus(this.actor,id).ok?'Disponível':'Indisponível']));

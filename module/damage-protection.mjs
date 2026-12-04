@@ -1,5 +1,7 @@
 import {conditionDamageBonus} from './condition-mechanics.mjs';
 import {isItemEffectSource,itemSourceActive} from './item-effect-links.mjs';
+import {damageProfile,validProtectionFilters} from './damage-profile.mjs';
+import {universalPassiveProtections} from './passive-attributes.mjs';
 // Regras de proteção transpostas de motor-efeitos.js V6.18 (linhas 4754-4908).
 // Fontes: ActiveEffect legado e efeitos passivos estruturados de itens.
 const NS='multiverso-rpg';
@@ -26,6 +28,10 @@ function nature(e){const s=normalize(e?.tipo??e?.naturezaProtecao??e?.natureza);
 function mode(e,n){if(n==='imunidade'||n==='vulnerabilidade')return n;return /percent/.test(normalize(e.modoProtecao??e.modo??e.escala))||txt(e.valor).includes('%')?'percentual':'fixo';}
 function entry(e,source){const n=nature(e);if(!n)return null;const raw=txt(e.valor).replace('%','').replace(',','.');const value=n==='resistencia'?Number(raw):100;
   if(!Number.isFinite(value))return {unsupported:true,source,reason:'Não foi possível calcular o valor desta proteção'};
+  if(Object.hasOwn(e,'filtros')){
+    if(!validProtectionFilters(e.filtros))return {unsupported:true,source,reason:'Filtros de proteção inválidos'};
+    return {natureza:n,filtros:e.filtros,modo:mode(e,n),valor:Math.abs(value),fonte:source,acumulo:normalize(e.acumulo||'acumula')};
+  }
   return {natureza:n,tipoDano:normalizeDamageType(e.tipodano??e.tipoDano??e.alvo??'todos'),modo:mode(e,n),valor:Math.abs(value),fonte:source,acumulo:normalize(e.acumulo||'acumula')};
 }
 function structured(item){const p=item.system?.props??{};const families=['tecnica','skill','especie','classe','subclasse','vantagem','item'];const a=[];
@@ -48,14 +54,32 @@ function structured(item){const p=item.system?.props??{};const families=['tecnic
     }
   }return a;
 }
-export function collectDamageProtections(actor,damageType){
+export function collectDamageProtections(actor,damageType,damageOrigin=null,{legacyDamageOrigin=damageOrigin,list=false}={}){
+  const profile=damageProfile(damageType,damageOrigin);
   const entries=[],unsupported=[];
-  const add=(e,source)=>{const x=entry(e,source);if(x?.unsupported)unsupported.push(x);else if(x&&matches(x.tipoDano,damageType))entries.push(x);};
-  for(const ae of actor?.effects??[]){if(ae.disabled)continue;const meta=ae.flags?.multiverso??ae.flags?.['multiverso-automacao']??ae.flags?.[NS]??{};
+  const add=(e,source)=>{
+    const x=entry(e,source);
+    if(x?.unsupported){unsupported.push(x);return;}
+    if(!x)return;
+    const matchesOrigin=legacyDamageOrigin&&['fisico','magico'].includes(x.tipoDano);
+    if(list||(x.filtros?Object.entries(x.filtros).every(([key,value])=>profile[key]===value):
+      matchesOrigin?x.tipoDano===legacyDamageOrigin:matches(x.tipoDano,damageType)))entries.push(x);
+  };
+  for(const ae of actor?.effects??[]){if(ae.disabled||ae.isSuppressed)continue;const meta=ae.flags?.multiverso??ae.flags?.['multiverso-automacao']??ae.flags?.[NS]??{};
     if(meta.protecaoDano)add({...meta.protecaoDano,tipo:meta.protecaoDano.natureza},ae.name);
     for(const e of Array.isArray(meta.efeitos)?meta.efeitos:[])add(e,ae.name);
   }
-  for(const item of actor?.items??[]){
+  const linked=new Map();
+  const items=[...(actor?.items??[])];
+  for(const item of items){
+    const equipment=isItemEffectSource(item);
+    if(!equipment&&!item.getFlag?.(NS,'traitEffectSourceV1'))continue;
+    const origin=actor.items?.get?.(item.getFlag(NS,'originItemId'));
+    if(!origin||(equipment&&!itemSourceActive(item))||!universalPassiveProtections(item).length)continue;
+    const configured=origin.getFlag?.(NS,equipment?'itemEffectSourceIdV1':'traitEffectSourceIdV1');
+    if(!linked.has(origin.id)||item.id===configured)linked.set(origin.id,item.id);
+  }
+  for(const item of items){
     if(item.type==='equipamento'&&item.system?.equipado&&Number(item.system?.quantidade)>0){
       const cfg=item.flags?.[NS]?.itemMotorV1;
       if(cfg&&(!cfg.syncRequired||cfg.synced===true))for(const rule of cfg.protections||[]){
@@ -65,7 +89,14 @@ export function collectDamageProtections(actor,damageType){
     }
     if(isItemEffectSource(item)&&!itemSourceActive(item))continue;
     if(item.getFlag?.(NS,'itemCastCloneV1')===true||item.getFlag?.(NS,'itemAbilityTemplateV1')===true)continue;
-    if(item.getFlag?.(NS,'traitEffectSourceV1')&&!actor.items?.get(item.getFlag(NS,'originItemId')))continue;
+    const sourceId=item.getFlag?.(NS,'traitEffectSourceV1')?item.getFlag(NS,'originItemId'):null;
+    if(sourceId&&!actor.items?.get?.(sourceId))continue;
+    const equipped=item.type!=='equipamento'||item.system?.equipado&&Number(item.system.quantidade)>0;
+    const cfg=item.getFlag?.(NS,'itemMotorV1');
+    if(equipped&&(!cfg?.syncRequired||cfg.synced===true)&&!linked.has(item.id)&&(!sourceId||!linked.has(sourceId)||linked.get(sourceId)===item.id)&&
+      (!isItemEffectSource(item)||linked.get(item.getFlag(NS,'originItemId'))===item.id)&&!item.getFlag?.(NS,'manualEffectSourceV1')){
+      for(const rule of universalPassiveProtections(item))add(rule,item.name);
+    }
     const legacyId=item.getFlag?.(NS,'legacyEffectId');
     if(legacyId && actor.effects?.get(legacyId) && !actor.effects.get(legacyId).disabled)continue;
     for(const e of structured(item))add(e,item.name);
@@ -73,7 +104,8 @@ export function collectDamageProtections(actor,damageType){
   // Regras de acúmulo, mantendo entradas de origens diferentes quando permitido.
   const chosen=[],grouped=new Map();
   for(const e of entries){if(!['maior','nao','substituir'].includes(e.acumulo)){chosen.push(e);continue;}
-    const k=[e.natureza,e.tipoDano,e.modo,e.acumulo].join(':');if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(e);
+    const filter=e.filtros?JSON.stringify([e.filtros.tipo,e.filtros.familia,e.filtros.origem]):e.tipoDano;
+    const k=[e.natureza,filter,e.modo,e.acumulo].join(':');if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(e);
   }
   for(const group of grouped.values()){
     const rule=group[0].acumulo;
@@ -83,7 +115,7 @@ export function collectDamageProtections(actor,damageType){
 }
 export function resolveDamageProtection(actor,rawDamage,damageType='', options={}){
   const original=Math.max(0,(Number(rawDamage)||0)+(options.skipConditionBonus?0:conditionDamageBonus(actor,{direction:'received'})));
-  const {entries,unsupported}=collectDamageProtections(actor,damageType);
+  const {entries,unsupported}=collectDamageProtections(actor,damageType,options.damageOrigin,{legacyDamageOrigin:options.legacyDamageOrigin});
   if(unsupported.length)return {blocked:true,unsupported};
   const immunities=entries.filter(e=>e.natureza==='imunidade');
   if(immunities.length)return {original,final:0,imune:true,entries,tipoDano:normalizeDamageType(damageType),resistenciaFixa:0,resistenciaPercentual:0,vulneravel:false};
@@ -95,4 +127,31 @@ export function resolveDamageProtection(actor,rawDamage,damageType='', options={
   if(vulneravel)final*=2;
   final=Math.ceil(Math.max(0,final));if(original>0)final=Math.max(1,final);
   return {original,final,imune:false,resistenciaFixa,resistenciaPercentual,vulneravel,entries,tipoDano:normalizeDamageType(damageType)};
+}
+
+export function resolveMultiTargetDamage(actor,e,outcome){
+    // Protect each DAMAGE TYPE independently, grouping equal types before
+    // halving/mitigation. Same-type bonuses retain pre-v0.1.77 exact totals.
+    const components=e.type==='dano'&&e.parts?.length?e.parts:[{total:e.total,damageType:e.damageType}];
+    const byType=new Map();
+    for(const part of components){
+      const type=String(part.damageType??e.damageType??'').toLowerCase();
+      const previous=byType.get(type)??0;
+      byType.set(type,previous+Number(part.total));
+    }
+    const partProtections=[...byType].map(([damageType,rolled])=>{
+      const affected=outcome==='sem_efeito'?0:outcome==='metade'?Math.floor(rolled/2):rolled;
+      return resolveDamageProtection(actor,affected,damageType,{damageOrigin:e.damageOrigin,legacyDamageOrigin:null});
+    });
+    if(partProtections.length===1)return partProtections[0];
+    return {
+      original:partProtections.reduce((n,p)=>n+Number(p.original??0),0),
+      final:partProtections.reduce((n,p)=>n+Number(p.final??0),0),
+      blocked:partProtections.some(p=>p.blocked),
+      imune:partProtections.every(p=>p.imune),
+      vulneravel:partProtections.some(p=>p.vulneravel),
+      resistenciaFixa:partProtections.reduce((n,p)=>n+Number(p.resistenciaFixa??0),0),
+      resistenciaPercentual:partProtections.reduce((n,p)=>n+Number(p.resistenciaPercentual??0),0),
+      parts:partProtections
+    };
 }

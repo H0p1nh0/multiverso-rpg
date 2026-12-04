@@ -2,13 +2,13 @@
   "id": "multiverso-rpg",
   "title": "Multiverso RPG",
   "description": "Sistema Multiverso RPG para Foundry VTT 14.",
-  "version": "1.0.20",
+  "version": "1.1.0",
   "url": "https://github.com/H0p1nh0/multiverso-rpg",
   "manifest": "https://github.com/H0p1nh0/multiverso-rpg/releases/latest/download/system.json",
-  "download": "https://github.com/H0p1nh0/multiverso-rpg/releases/download/v1.0.20/multiverso-rpg.zip",
+  "download": "https://github.com/H0p1nh0/multiverso-rpg/releases/download/v1.1.0/multiverso-rpg.zip",
   "compatibility": {
     "minimum": "14",
-    "verified": "14",
+    "verified": "14.369",
     "maximum": "14"
   },
   "authors": [
@@ -53,7 +53,8 @@
     "styles/diary-manager-v1.0.9.css",
     "styles/affinity-journals-v1.0.12.css",
     "styles/npc-v1.0.18.css",
-    "styles/npc-defenses-v1.0.20.css"
+    "styles/npc-defenses-v1.0.20.css",
+    "styles/compact-combat.css"
   ],
   "socket": true
 }

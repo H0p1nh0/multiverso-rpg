@@ -42,7 +42,7 @@ assert.equal(reactionStatus(enrolled).current,2);
 // armadura e habilidade passiva sem precisar inicializar o cliente do Foundry.
 const combatUi=read('module/combat-native-ui.mjs');
 const start=combatUi.indexOf('export function npcDefenseSummary(actor)');
-const end=combatUi.indexOf('export async function rollDefense(',start);
+const end=combatUi.indexOf('export function defenseModifiers(',start);
 assert.ok(start>=0&&end>start,'helper de defesa exportado');
 const fragment=combatUi.slice(start,end).replace('export function npcDefenseSummary','function npcDefenseSummary');
 const sandbox={passiveAttributeBonuses:()=>({resistencianumero:1,bloqueiobonus:2,agilidadenumero:0,esquivabonus:3}),
@@ -60,5 +60,5 @@ assert.ok(npc.includes('context.npcReactions=reactionStatus(actor)'));
 for(const type of ['bloqueio','esquiva','reacao'])assert.ok(tpl.includes(`data-mv-combate-acao="${type}"`),`controle ${type}`);
 assert.ok(styles.includes('.mv-npc-defenses-grid'));
 assert.ok(JSON.parse(read('system.json')).styles.includes('styles/npc-defenses-v1.0.20.css'));
-assert.equal(JSON.parse(read('system.json')).version,'1.0.20');
+assert.ok(['1.0.20','1.1.0-dev','1.1.0'].includes(JSON.parse(read('system.json')).version));
 console.log('OK: v1.0.20 — reações sem iniciativa, reset por rodada, armaduras, passivas e rolagem nativa');

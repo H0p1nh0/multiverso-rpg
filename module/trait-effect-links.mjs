@@ -3,6 +3,7 @@
 // O Item de origem continua sendo o único registro visível nas subabas de Habilidades.
 import {executeNativeEffectTest} from './native-effects.mjs';
 import {openMultiversoSkillEffectEditor} from './skill-editor-original.mjs';
+import {hasUniversalManualActivation} from './universal-effects.mjs';
 const NS='multiverso-rpg';
 export const TRAIT_TYPES=new Set(['especie','habilidadeEspecie','classe','subclasse','habilidadeClasse','habilidadeSubclasse','vantagem']);
 export const isTraitEffectSource=item=>item?.getFlag?.(NS,'traitEffectSourceV1')===true;
@@ -16,6 +17,7 @@ export const sourceForTrait=item=>{
 };
 export const hasActiveTraitEffects=item=>{
   const s=sourceForTrait(item);if(!s)return false;
+  if(hasUniversalManualActivation(s))return true;
   const p=s.system?.props??{};
   for(let i=1;i<=Math.min(5,Number(p.mvEffectCount)||0);i++){
     const k=i===1?'':String(i);
@@ -45,12 +47,12 @@ export async function openTraitEffects(item){
   openMultiversoSkillEffectEditor(source);
   return source;
 }
-export async function activateTraitEffects(item){
+export async function activateTraitEffects(item,options={}){
   if(!item?.isOwner&&!game.user?.isGM)throw Error('Sem permissão para ativar habilidades.');
   const source=sourceForTrait(item);
   if(!source||!hasActiveTraitEffects(item))throw Error('Este registro não possui efeitos ativáveis.');
   // Mesmo executor e validação do motor de Skills/Técnicas.
-  return executeNativeEffectTest(source);
+  return executeNativeEffectTest(source,options);
 }
 export async function deleteTraitEffects(item){
   const source=sourceForTrait(item);

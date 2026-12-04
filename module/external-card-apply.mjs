@@ -7,6 +7,7 @@ import {fluxById} from './extra-flux.mjs';
 import {getLastInteractedActor} from './chat-roll-apply.mjs';
 import {planTrackedEntries,readTracked} from './effect-tracking.mjs';
 import {changeList,conditionFlags} from './condition-mechanics.mjs';
+import {combatRolls} from './compact-combat-card.mjs';
 const NS='multiverso-rpg';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const busy=new Set();
@@ -29,7 +30,7 @@ function resultCard(item,source,effects,cardId){
  const description=String(item.system?.props?.descricaoskill??item.system?.props?.descricaotecnica??item.system?.descricao??'');
  const summary=effects.map(e=>e.type==='condicao'
   ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#29212a;border:1px solid #5e4b37;border-radius:7px"><span style="color:#f0dab3">✦ ${esc(e.conditionName)}</span><small style="color:#d6bc90">${esc(e.duration?.label||'Duração cadastrada')}</small></div>`
-  : `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#29212a;border:1px solid #5e4b37;border-radius:7px"><span style="color:#f0dab3">✚ Recuperação de PV</span><strong style="color:#f8dca6">${esc(e.diceFormula||e.value)} PV</strong></div>`).join('');
+  : `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#29212a;border:1px solid #5e4b37;border-radius:7px"><span style="color:#f0dab3">✚ Recuperação de PV</span>${e.diceFormula?'' : `<strong style="color:#f8dca6">${esc(e.value)} PV</strong>`}</div>`).join('');
  return `<section class="mv-chat-effect mv-external-card" data-mv-card-id="${esc(cardId)}" style="box-sizing:border-box;background:#1d1923;color:#f3e2c5;border:1px solid #b58a4d;border-radius:11px;padding:13px 12px;font-family:inherit;line-height:1.4">
  <header style="border-bottom:1px solid #826540;padding-bottom:8px;margin-bottom:10px"><div style="font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#c8a66d;font-weight:700">Multiverso RPG • Habilidade</div><h3 style="font-size:21px;line-height:1.2;color:#f4d49a;margin:4px 0 0;font-weight:750">${esc(item.name)}</h3></header>
  ${description?`<p style="font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:#e6d1b0;margin:0 0 11px">${esc(description)}</p>`:''}
@@ -39,25 +40,23 @@ function resultCard(item,source,effects,cardId){
  <div class="mv-external-card-action" style="margin-top:12px"><button type="button" class="mv-apply-external-card" data-mv-external-id="${esc(cardId)}" style="width:100%;border-radius:7px;padding:9px 10px;background:#79532e;color:#ffe8b9;border:1px solid #d3a35f;font-weight:700;cursor:pointer">Aplicar Efeito</button><small style="display:block;text-align:center;color:#bda98d;font-size:10px;margin-top:7px">Abra a ficha do destinatário antes de aplicar.</small></div>
  </section>`;
 }
-function rollDetails(roll){
- const dice=(roll?.dice??[]).flatMap(d=>(d.results??[]).filter(r=>r.active!==false&&!r.discarded).map(r=>Number(r.result))).filter(Number.isFinite);
- const faces=dice.length?`<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px">${dice.map(n=>`<span style="display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;border:1px solid #be9258;border-radius:6px;background:#3f302b;color:#ffe2a1;font-size:16px;font-weight:700">${n}</span>`).join('')}</div>`:'';
- return `<div style="border:1px solid #796044;border-radius:8px;background:#17151d;padding:10px;margin-top:8px"><div style="font-size:11px;color:#d9b87e;font-weight:700;margin-bottom:4px">Rolagem de cura</div><div style="color:#dec9a4;font-size:12px">${esc(roll.formula)}</div>${faces}<div style="margin-top:6px;font-size:20px;font-weight:800;color:#f9dfa2">${esc(roll.total)} <small style="font-size:11px;color:#d6c1a0">PV rolados</small></div></div>`;
-}
-async function publishAppliedResult(message,actor,rolls,healedAmount,conditions){
- const bits=rolls.map(rollDetails).join('');
+async function publishAppliedResult(message,actor,rolls,conditions){
+ const bits=combatRolls(rolls.map(roll=>({label:'Cura',roll})));
  const conditionHtml=conditions.length?`<div style="margin-top:8px;color:#e8d1a9;font-size:12px">✦ ${conditions.map(esc).join(', ')} aplicado${conditions.length>1?'s':''}</div>`:'';
- const result=`<div style="border-top:1px solid #796044;margin-top:12px;padding-top:10px"><div style="font-size:11px;color:#d9b87e;font-weight:700">Aplicado em ${esc(actor.name)}</div>${bits}<div style="font-size:12px;margin-top:8px;color:#ebd5b2">PV recuperados: <strong style="color:#f8dea7">${healedAmount}</strong></div>${conditionHtml}</div>`;
+ const result=`<div data-mv-aura-heal-auto="true" style="border-top:1px solid #796044;margin-top:12px;padding-top:10px"><div style="font-size:11px;color:#d9b87e;font-weight:700">Aplicado em ${esc(actor.name)}</div>${bits}${conditionHtml}</div>`;
  // Só modificar uma mensagem quando o usuário atual tiver permissão; o destinatário pode ser outro jogador.
  const canUpdate=game.user.isGM||message.isOwner;
  if(canUpdate){
   const old=String(message.content??'');
   const replaced=old.replace('<div class="mv-external-card-result"></div>',`<div class="mv-external-card-result">${result}</div>`)
    .replace(/<div class="mv-external-card-action"[\s\S]*?<\/div>\s*<\/section>/, '</section>');
-  if(replaced!==old){try{await message.update({content:replaced});return;}catch(err){console.warn('Multiverso | não foi possível atualizar card; publicando resultado separado',err);}}
+  if(replaced!==old)await message.update({content:replaced,rolls});
+  return;
  }
- // Sem permissão de alterar o card original, a aplicação permanece válida e o resultado é publicado no chat.
- await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-chat-effect" style="background:#1d1923;color:#f3e2c5;border:1px solid #b58a4d;border-radius:10px;padding:12px"><h3 style="color:#f4d49a;margin:0">${esc(message.speaker?.alias||'Habilidade')} • Resultado</h3>${result}</section>`});
+ const whisper=[...new Set([game.user.id,message.author?.id,...game.users.filter(user=>user.isGM).map(user=>user.id)].filter(Boolean))];
+ await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper,rolls,
+  content:'<div data-mv-hidden-chat-plan>Resultado da habilidade</div>',
+  flags:{[NS]:{externalCardResult:{messageId:message.id,cardId:message.getFlag(NS,'externalCardV1')?.cardId,actorUuid:actor.uuid}}}});
 }
 export async function executeExternalCard(item,source,effects){
  const selected=[...(game.user.targets??[])];
@@ -130,14 +129,32 @@ async function applyToActor(message,actor){
    await actor.setFlag(NS,'trackedDurations',oldTracked).catch(console.error);
    throw err;
   }
-  try{await publishAppliedResult(message,actor,cureRolls,healed-oldPV,conditionNames);}catch(cardError){console.error('Multiverso | efeitos aplicados, mas falhou o resultado do chat',cardError);ui.notifications.warn('Efeito aplicado na ficha, mas não foi possível atualizar o chat.');}
+  try{await publishAppliedResult(message,actor,cureRolls,conditionNames);}catch(cardError){console.error('Multiverso | efeitos aplicados, mas falhou o resultado do chat',cardError);ui.notifications.warn('Efeito aplicado na ficha, mas não foi possível atualizar o chat.');}
   ui.notifications.info(`${actor.name}: recuperou ${healed-oldPV} PV${conditionNames.length?' e recebeu '+conditionNames.join(', '):''}.`);
   return true;
  }finally{busy.delete(key);}
 }
 export function registerExternalCardApply(){
+ const accept=async message=>{
+  const reply=message.getFlag(NS,'externalCardResult');
+  if(!reply)return;
+  const card=game.messages.get(reply.messageId);
+  const original=card?.getFlag(NS,'externalCardV1');
+  if(!original||original.cardId!==reply.cardId)return;
+  const editor=game.users.activeGM??card.author;
+  if(game.user.id!==editor?.id)return;
+  const actor=await fromUuid(reply.actorUuid);
+  if(!actor||message.speaker?.actor!==actor.id||!actor.testUserPermission(message.author,'OWNER')||
+     !actor.getFlag(NS,'externalCardReceipts')?.includes(reply.cardId))return;
+  const conditions=original.effects.filter(effect=>effect.type==='condicao').map(effect=>effect.conditionName);
+  await publishAppliedResult(card,actor,message.rolls,conditions);
+ };
+ const receive=message=>void accept(message).catch(error=>console.error('Multiverso | Resultado do card externo',error));
+ Hooks.on('createChatMessage',receive);
+ Hooks.once('ready',()=>{for(const message of game.messages)receive(message);});
  const attach=(message,html)=>{
   const root=html instanceof HTMLElement?html:html?.[0];if(!root||root.dataset.mvExternalApplyBound)return;
+  if(message.getFlag(NS,'externalCardResult')){root.hidden=true;return;}
   root.dataset.mvExternalApplyBound='1';
   root.addEventListener('click',event=>{
    if(!event.target?.closest?.('.mv-apply-external-card'))return;

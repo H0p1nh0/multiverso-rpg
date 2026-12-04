@@ -16,7 +16,7 @@ function bonusEntries(actor){
   if(effect.disabled||effect.isSuppressed)continue;
   for(const m of effect.getFlag?.(NS,'conditionMechanics')??[]){
    if(m.kind!=='damage'||m.direction!=='received'||!m.diceFormula)continue;
-   entries.push({formula:m.diceFormula,type:m.damageType||'fisico',source:effect.name});
+   entries.push({formula:m.diceFormula,type:m.damageType||'fisico',damageOrigin:m.damageOrigin,source:effect.name});
   }
  }
  return entries;
@@ -30,13 +30,13 @@ async function additionalDamage(actor,{entries,origin}){
   for(const entry of entries){
    const roll=await new Roll(entry.formula,actor.getRollData?.()??{}).evaluate();
    const value=Math.max(0,Number(roll.total)||0);
-   const applied=resolveDamageProtection(actor,value,entry.type,{skipConditionBonus:true});
+   const applied=resolveDamageProtection(actor,value,entry.type,{skipConditionBonus:true,damageOrigin:entry.damageOrigin,legacyDamageOrigin:null});
    if(applied.blocked){ui.notifications.warn(`${actor.name}: proteção contra ${entry.type} não calculável; dano adicional não aplicado.`);continue;}
    const current=Number(actor.system?.pv_atual);
    if(!Number.isFinite(current))continue;
    const final=Math.max(0,Number(applied.final)||0);
    if(final)await actor.update({'system.pv_atual':Math.max(0,current-final)},{multiversoConditionDamage:true});
-   await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`${entry.source}: ${origin} • ${entry.type} (${final} PV após proteções)`});
+   await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`${entry.source}: ${origin} • ${entry.type}`});
   }
  }catch(error){console.error('Multiverso | dano adicional de condição',error);ui.notifications.error('Falha ao aplicar dano adicional da condição. Confira o console.');}
  finally{busy.delete(key);}

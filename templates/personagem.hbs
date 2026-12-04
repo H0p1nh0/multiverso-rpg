@@ -54,9 +54,9 @@
           <button type="button" class="mv-combate-standalone-action" data-mv-combate-acao="iniciativa" title="Rolar iniciativa">
             <i class="fa-solid fa-bolt" aria-hidden="true"></i><span>INICIATIVA</span><strong>{{combatInitiative}}</strong><small>Rolar teste</small></button>
           <button type="button" class="mv-combate-standalone-action" data-mv-combate-acao="esquiva" title="Rolar esquiva">
-            <i class="fa-solid fa-person-running" aria-hidden="true"></i><span>ESQUIVA</span><strong>{{esquivaFinal}}</strong><small>Rolar teste</small></button>
+            <i class="fa-solid fa-person-running" aria-hidden="true"></i><span>ESQUIVA</span><strong>{{esquivaFinal}}</strong><small>{{#if esquivaSources}}{{esquivaSources}}{{else}}Rolar teste{{/if}}</small></button>
           <button type="button" class="mv-combate-standalone-action" data-mv-combate-acao="bloqueio" title="Rolar bloqueio">
-            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>BLOQUEIO</span><strong>{{bloqueioFinal}}</strong><small>Rolar teste</small></button>
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>BLOQUEIO</span><strong>{{bloqueioFinal}}</strong><small>{{#if bloqueioSources}}{{bloqueioSources}}{{else}}Rolar teste{{/if}}</small></button>
           <div class="mv-combate-standalone-info" data-mv-combate-acao="reacao" role="button" tabindex="0" title="Clique esquerdo: gastar reação; clique direito: recuperar">
             <i class="fa-solid fa-rotate" aria-hidden="true"></i><span>REAÇÕES</span><strong>{{combatLegacy.reacoes}}</strong><small>Até seu turno</small></div>
           <div class="mv-combate-standalone-info" data-mv-combate-acao="deslocamento" role="button" tabindex="0" title="Editar deslocamento restante">
@@ -109,7 +109,7 @@
         <h3 class="mv-combat-panel-heading"><i class="fa-solid fa-list-ol" aria-hidden="true"></i> ORDEM DE TURNOS{{#if combatLegacy.round}} <small>Rodada {{combatLegacy.round}}</small>{{/if}}</h3>
         <div class="mv-combat-turn-list">
           {{#each combatLegacy.order}}
-          <div class="mv-combat-turn-row {{#if active}}is-current{{/if}}"><span class="mv-combat-turn-position">{{pos}}</span><img src="{{img}}" alt="" /><strong>{{name}}</strong><span class="mv-combat-turn-initiative">{{initiative}}</span>{{#if active}}<em>Turno atual</em>{{/if}}</div>
+          <div class="mv-combat-turn-row {{#if active}}is-current{{/if}}"><span class="mv-combat-turn-position">{{pos}}</span><img src="{{img}}" alt="" /><strong>{{name}}</strong><span class="mv-combat-turn-initiative">{{initiative}}</span>{{#if active}}<em>Turno atual</em>{{else}}{{#if upcoming}}<em>Próximo turno</em>{{/if}}{{/if}}</div>
           {{else}}<p class="mv-combat-empty-inline">Nenhuma iniciativa registrada no encontro.</p>{{/each}}
         </div>
       </section>

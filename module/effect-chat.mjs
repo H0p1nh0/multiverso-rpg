@@ -1,3 +1,5 @@
+import {validProtectionFilters} from './damage-profile.mjs';
+import {universalTemporaryAttributes} from './universal-effects.mjs';
 import {changeList,conditionFlags} from "./condition-mechanics.mjs";
 import {renderManualDamageRows,damageFlag} from './damage-cards.mjs';
 import {readTracked} from './effect-tracking.mjs';
@@ -5,29 +7,19 @@ import {buildAttributeActivationPatch,isStoredAttribute} from './maintained-attr
 import {damageTypeLabel} from './passive-bonuses.mjs';
 import {availableFluxes,fluxById,normalizeFluxName} from './extra-flux.mjs';
 import {usageStatus,takeUsage,restoreUsage} from './skill-uses.mjs';
+import {combatRolls} from './compact-combat-card.mjs';
 // Card de execução de efeitos básicos no chat — Fase 2 v0.1.14.
 // Efeitos fixos no próprio ator são aplicados após a confirmação privada da Skill.
 // Casos restantes preservam os fluxos manuais de aplicação autorizada.
 const ns = 'multiverso-rpg';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const keys = ['pv_atual','pm_atual','sta_atual','san_atual'];
 const resourceLabel = {pv_atual:'PV',pm_atual:'PM',sta_atual:'STA',san_atual:'SAN'};
 const pending = new Set();
 
-export async function createEffectChatCard({actor,item,before,after,formulas,resistances,rolls=[],requiredCosts=[],timedEntries=[],externalTarget=null,freeRoll=false,resistanceRequest=null,reusePublicMessage=null,autoApplySelf=false,manualDamageEntries=[],instantTestEffects=[]}) {
+export async function createEffectChatCard({actor,item,before,after,formulas,resistances,rolls=[],requiredCosts=[],timedEntries=[],externalTarget=null,freeRoll=false,resistanceRequest=null,reusePublicMessage=null,autoApplySelf=false,manualDamageEntries=[],instantTestEffects=[],rollLabel='',testResults=[]}) {
   const changes = availableFluxes(actor).map(f=>f.key).filter(k => Number(before[k]) !== Number(after[k])).map(k => ({key:k,from:Number(before[k]),to:Number(after[k])}));
-  const labels=Object.fromEntries(availableFluxes(actor).map(f=>[f.key,f.label]));
   const steps = [...formulas,...resistances];
   const targetChanges=externalTarget?.changes??[];
-  const content = `<section class="mv-chat-effect" data-mv-chat-effect>
-    <div class="mv-chat-effect-header"><strong>${esc(item.name)}</strong><small>Multiverso RPG • Efeito de teste</small></div>
-    <div class="mv-chat-effect-body"><div class="mv-chat-effect-subtitle">${esc(actor.name)}</div>
-    ${steps.length ? `<ul>${steps.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>` : ''}
-    ${freeRoll?'<div class="mv-chat-effect-free"><b>Rolagem livre — sem alvo vinculado.</b><p>O resultado é apenas informativo: nenhum dano ou cura será aplicado automaticamente.</p></div>':''}
-    <div class="mv-chat-effect-changes">${externalTarget?`<div><b>Alvo: ${esc(externalTarget.name)}</b></div>${targetChanges.map(c=>`<div><b>${(labels?.[c.key]??resourceLabel[c.key]??c.key)}</b> ${c.from} → <strong>${c.to}</strong></div>`).join('')}`:''}${changes.length ? changes.map(c=>`<div><b>${(labels?.[c.key]??resourceLabel[c.key]??c.key)}</b> ${c.from} → <strong>${c.to}</strong></div>`).join('') : '<div>Nenhuma alteração de recurso.</div>'}</div>
-    <button type="button" data-mv-apply-effect>${freeRoll ? "Confirmar uso / pagar custo" : "Aplicar efeito"}</button>
-    <p class="mv-chat-effect-status" data-mv-effect-status>Não aplicado • aguardando confirmação.</p></div>
-  </section>`;
   // A confirmação privada contém os dados econômicos; nunca são colocados no card público.
   const recipientIds=[...new Set([game.user.id,...game.users.filter(u=>u.isGM).map(u=>u.id)])];
   const privateMessage=await ChatMessage.create({
@@ -39,14 +31,16 @@ export async function createEffectChatCard({actor,item,before,after,formulas,res
   // Não expor PV/PM/STA/SAN nem custos via conteúdo ou flags da mensagem pública.
   const publicLines=steps.filter(line=>!/(custo|reforço opcional|PM\b|STA\b|SAN\b|PV_ATUAL|PV\b|recurso)/i.test(String(line)));
   const extraRolls=rolls.filter(r=>!manualDamageEntries.some(x=>x.roll===r));
-  const rollMarkup=extraRolls.length?`<div class="mv-damage-roll-native">${(await Promise.all(extraRolls.map(r=>r.render()))).join('')}</div>`:'';
+  const rollMarkup=extraRolls.length?`<div class="mv-damage-roll-native">${combatRolls(extraRolls.map(roll=>({label:rollLabel,roll})))}</div>`:'';
   const manualMarkup=await renderManualDamageRows(manualDamageEntries);
+  const testMarkup=testResults.length?`<div data-mv-no-apply>${combatRolls(testResults)}</div>`:'';
+  const cardRolls=[...rolls,...testResults.map(test=>test.roll)];
   // Somente condições/efeitos persistentes requerem o botão de aplicação.
   // Dano/cura imediatos já usam a aplicação pelo botão direito na rolagem.
   const needsApplication=timedEntries.length>0||instantTestEffects.length>0||requiredCosts.length>0||manualDamageEntries.length>0;
   const publicContent=`<section class="mv-chat-effect" data-mv-public-effect>
     <div class="mv-chat-effect-header"><strong>${esc(item.name)}</strong><small>Multiverso RPG • Habilidade</small></div>
-    <div class="mv-chat-effect-body">${rollMarkup}${manualMarkup}${publicLines.length?`<ul>${publicLines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`:'<p>Habilidade utilizada.</p>'}
+    <div class="mv-chat-effect-body">${externalTarget?.name?`<p>${esc(externalTarget.name)}</p>`:''}${rollMarkup}${manualMarkup}${testMarkup}${publicLines.length?`<ul>${publicLines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`:'<p>Habilidade utilizada.</p>'}
     ${resistanceRequest?`<div class="mv-resistance-request" data-mv-resistance-request>
       <strong>Teste de resistência: ${esc(resistanceRequest.testName)}</strong>
       <span>Alvo: ${esc(resistanceRequest.targetName)} • DT ${esc(resistanceRequest.dt)}</span>
@@ -56,9 +50,9 @@ export async function createEffectChatCard({actor,item,before,after,formulas,res
     ${autoApplySelf?`<p class="mv-chat-effect-status" data-mv-public-status>Aplicação automática em andamento...</p>`:needsApplication?`<button type="button" data-mv-public-apply ${resistanceRequest?'disabled':''}>${timedEntries.some(e=>e.maintainedEffect?.condition)?'Aplicar condição':'Aplicar efeito'}</button><p class="mv-chat-effect-status" data-mv-public-status>Aguardando aplicação.</p>`:''}</div>
   </section>`;
   try{
-    const publicMessage=reusePublicMessage ? await reusePublicMessage.update({content:publicContent,rolls,
+    const publicMessage=reusePublicMessage ? await reusePublicMessage.update({content:publicContent,rolls:cardRolls,
       flags:{[ns]:{...damageFlag(manualDamageEntries),publicEffect:{privateMessageId:privateMessage.id,status:'pending',createdBy:game.user.id,resistancePending:!!resistanceRequest,resistanceResolved:null,resistancePublic:resistanceRequest?{targetUuid:resistanceRequest.targetUuid,targetName:resistanceRequest.targetName,testName:resistanceRequest.testName,dt:resistanceRequest.dt,requestId:privateMessage.id}:null}}}
-    }) : await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:publicContent,rolls,flags:{[ns]:{...damageFlag(manualDamageEntries),publicEffect:{privateMessageId:privateMessage.id,status:'pending',createdBy:game.user.id,resistancePending:!!resistanceRequest,resistanceResolved:null,resistancePublic:resistanceRequest?{targetUuid:resistanceRequest.targetUuid,targetName:resistanceRequest.targetName,testName:resistanceRequest.testName,dt:resistanceRequest.dt,requestId:privateMessage.id}:null}}}});
+    }) : await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:publicContent,rolls:cardRolls,flags:{[ns]:{...damageFlag(manualDamageEntries),publicEffect:{privateMessageId:privateMessage.id,status:'pending',createdBy:game.user.id,resistancePending:!!resistanceRequest,resistanceResolved:null,resistancePublic:resistanceRequest?{targetUuid:resistanceRequest.targetUuid,targetName:resistanceRequest.targetName,testName:resistanceRequest.testName,dt:resistanceRequest.dt,requestId:privateMessage.id}:null}}}});
     await privateMessage.update({[`flags.${ns}.effectCard.publicMessageId`]:publicMessage.id});
     if(autoApplySelf){
       // A janela privada "Confirmar uso" já autorizou a alteração na própria ficha.
@@ -147,14 +141,14 @@ async function rollPendingDamage(message,button){
     if(!target){
       // Rolagem livre: um único card PÚBLICO, nenhuma segunda confirmação e nenhuma alteração de ficha.
       // Roll.render utiliza a apresentação padrão do Foundry com dados individuais e tooltip.
-      const rendered=await roll.render();
+      const rendered=combatRolls([{label:plan.type==='cura'?'Cura':'Dano',roll}]);
       const content=`<section class="mv-chat-effect" data-mv-damage-rolled>
         <div class="mv-chat-effect-header"><strong>${esc(item.name)}</strong><small>Multiverso RPG • ${plan.type==='cura'?'Cura':'Dano'}</small></div>
-        <div class="mv-chat-effect-body"><div class="mv-damage-formula">${esc(plan.effectName)} — ${esc(plan.formula)}</div>${damagePartsHtml(plan.damageParts)}
+        <div class="mv-chat-effect-body">${damagePartsHtml(plan.damageParts)}
         <div class="mv-damage-roll-native">${rendered}</div></div></section>`;
       await message.update({content,rolls:[roll],[`flags.${ns}.pendingDamagePublic.status`]:'rolled'});
     }else{
-      await createEffectChatCard({actor,item,before,after:{...before},formulas:[`${plan.effectName}: ${plan.type} ${amount} (${plan.formula})`],resistances:[],rolls:[roll],requiredCosts:[],
+      await createEffectChatCard({actor,item,before,after:{...before},formulas:[],resistances:[],rolls:[roll],rollLabel:plan.type==='cura'?'Cura':'Dano',requiredCosts:[],
         externalTarget:{actorUuid:target.uuid,name:target.name,changes:[{key,from:current,to:next}]},
         resistanceRequest:request,reusePublicMessage:message,freeRoll:false});
     }
@@ -167,7 +161,7 @@ async function rollPendingDamage(message,button){
 // modificadores, vantagens e habilidades ativáveis. Não substituímos por um d20 fictício.
 import {rollOriginalResistance} from './resistance-test.mjs';
 const resistanceBusy=new Set();
-async function commitResistance(publicMessage, total) {
+async function commitResistance(publicMessage,total,roll) {
   const record=publicMessage.getFlag(ns,'publicEffect');
   if(!record?.resistancePending||record.resistanceResolved)return false;
   const privateMessage=game.messages.get(record.privateMessageId);
@@ -186,7 +180,22 @@ async function commitResistance(publicMessage, total) {
   const newValue=Math.max(0,Math.min(request.max,old.from+delta));
   const replacement={...privateData.externalTarget,changes:[{key:old.key,from:old.from,to:newValue}]};
   await privateMessage.update({[`flags.${ns}.effectCard.externalTarget`]:replacement,[`flags.${ns}.effectCard.resistanceRequest`]:null});
-  await publicMessage.update({[`flags.${ns}.publicEffect.resistancePending`]:false,[`flags.${ns}.publicEffect.resistanceResolved`]:{total:Number(total),passed,outcome}});
+  const holder=document.createElement('template');
+  holder.innerHTML=publicMessage.content;
+  const prompt=holder.content.querySelector('[data-mv-resistance-request]');
+  const label=`${record.resistancePublic.testName} · DT ${request.dt} · ${passed?'Sucesso':'Falha'}`;
+  if(prompt){
+    prompt.innerHTML=`<div data-mv-resistance-result data-mv-no-apply>${combatRolls([{label,roll,total}])}</div>`;
+    const sibling=prompt.parentElement.querySelector(':scope > .mv-damage-roll-native');
+    if(sibling){
+      const pair=document.createElement('div');
+      pair.className='mv-compact-pair mv-resolved-rolls';
+      sibling.before(pair);
+      pair.append(sibling,prompt);
+    }
+  }
+  await publicMessage.update({content:holder.innerHTML,...(roll?{rolls:[...publicMessage.rolls,roll]}:{}),
+    [`flags.${ns}.publicEffect.resistancePending`]:false,[`flags.${ns}.publicEffect.resistanceResolved`]:{total:Number(total),passed,outcome}});
   return true;
 }
 async function resolveResistance(publicMessage,button,rollRequested=false){
@@ -201,19 +210,20 @@ async function resolveResistance(publicMessage,button,rollRequested=false){
   resistanceBusy.add(publicMessage.id);button.disabled=true;
   try{
     let total;
-    const result=await rollOriginalResistance(target,req.testName);
+    const result=await rollOriginalResistance(target,req.testName,null,{silent:true});
     if(!result)return;
     total=Number(result.total);
     // O alvo pode não ter permissão para modificar a mensagem do conjurador.
     // Nesse caso publica uma resposta assinada para o mestre/conjurador processar.
     if(!game.user.isGM&&record.createdBy!==game.user.id){
-      await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor:target}),
-        content:`<section class="mv-chat-effect"><div class="mv-chat-effect-header"><strong>Resistência — ${esc(req.testName)}</strong></div><div class="mv-chat-effect-body">${esc(target.name)}: <strong>${esc(total)}</strong> contra DT ${esc(req.dt)} — ${total>=Number(req.dt)?'Sucesso':'Falha'}.<p>Resultado enviado para resolução pelo mestre/conjurador.</p></div></section>`,
+      const whisper=[...new Set([game.user.id,record.createdBy,...game.users.filter(user=>user.isGM).map(user=>user.id)])];
+      await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor:target}),whisper,rolls:[result.roll],
+        content:'<div data-mv-hidden-chat-plan>Resposta de resistência</div>',
         flags:{[ns]:{resistanceReply:{publicMessageId:publicMessage.id,targetUuid:target.uuid,total,requestId:req.requestId}}}});
       ui.notifications.info('Resistência enviada. O mestre ou conjurador concluirá a aplicação.');
       return;
     }
-    await commitResistance(publicMessage,total);
+    await commitResistance(publicMessage,total,result.roll);
     ui.notifications.info('Resistência resolvida. O efeito já pode ser aplicado.');
   }catch(err){console.error('Multiverso | resistência no chat',err);ui.notifications.error(err.message||'Falha na resistência; consulte F12.');}
   finally{resistanceBusy.delete(publicMessage.id);button.disabled=false;}
@@ -225,11 +235,13 @@ async function receiveResistanceReply(message){
   if(game.user.isGM && activeGM && activeGM.id!==game.user.id)return;
   const publicMessage=game.messages.get(reply.publicMessageId);
   const rec=publicMessage?.getFlag(ns,'publicEffect');
-  if(!rec?.resistancePending||rec.resistanceResolved||reply.requestId!==rec.resistancePublic?.requestId)return;
+  if(!rec?.resistancePending||rec.resistanceResolved||reply.requestId!==rec.resistancePublic?.requestId||reply.targetUuid!==rec.resistancePublic?.targetUuid)return;
   const actor=await fromUuid(reply.targetUuid);
   if(!actor||message.speaker?.actor!==actor.id||!actor.testUserPermission(message.author,'OWNER')||!Number.isFinite(Number(reply.total)))return;
-  if(!game.user.isGM&&rec.createdBy!==game.user.id)return;
-  try{await commitResistance(publicMessage,Number(reply.total));}
+  if(game.user.id!==(activeGM?.id??rec.createdBy))return;
+  const roll=message.rolls?.[0];
+  if(roll&&Number(roll.total)!==Number(reply.total))return;
+  try{await commitResistance(publicMessage,Number(reply.total),roll);}
   catch(err){console.warn('Multiverso | resposta de resistência pendente',err);}
 }
 // Mesmo marcador usado na rota externa: proteções mantidas não são atributos
@@ -241,15 +253,17 @@ export function maintainedMarkerData(entry){
   if(data.protection){
     const p=data.protection;
     if(!['resistencia','vulnerabilidade','imunidade'].includes(p.natureza))throw new Error('Tipo de proteção temporária inválido.');
-    if(!p.tipoDano||typeof p.tipoDano!=='string'||p.tipoDano==='outro')throw new Error('Tipo de dano da proteção não configurado.');
+    if(Object.hasOwn(p,'filtros')?!validProtectionFilters(p.filtros):(!p.tipoDano||typeof p.tipoDano!=='string'||p.tipoDano==='outro'))throw new Error('Tipo de dano da proteção não configurado.');
     if(!Number.isFinite(Number(p.valor))||(p.natureza==='resistencia'&&Number(p.valor)<=0))throw new Error('Valor de proteção temporária inválido.');
     return {name:`Proteção: ${entry.name} (${entry.source})`,disabled:false,changes:[],flags:{[ns]:{...baseFlags,protecaoDano:{...p}}}};
   }
   if(data.condition!==true && (!/^(?:[a-z]+numero|esquivabonus|bloqueiobonus|(?:pv|pm|sta|san)_max|fluxoextramax)$/.test(data.attributeKey)||!Number.isFinite(data.delta)))throw new Error('Modificador contínuo inválido.');
   if(data.condition===true && (!Array.isArray(data.mechanics??[]) || (data.mechanics??[]).length>5 || (data.mechanics??[]).some(m=>{
     if(m.blocksAction)return false;
+    if(m.kind==='incomingAttackAdvantage')return false;
     if(m.kind==='advantage')return !(['vantagem','desvantagem'].includes(m.mode)&&['continuous','once'].includes(m.uses)&&typeof m.scope==='string');
-    const compatible=m.kind==='capacity'||(m.kind==='damage'&&['caused','received'].includes(m.direction)&&['any','melee','ranged'].includes(m.scope))||['forcanumero','agilidadenumero','resistencianumero','inteligencianumero','carismanumero','percepcaonumero','deslocamentonumero','esquivabonus','bloqueiobonus'].includes(m.attributeKey);
+    if(m.kind==='testBonus')return !(typeof m.scope==='string'&&Number.isFinite(m.delta));
+    const compatible=m.kind==='capacity'||(m.kind==='damage'&&['caused','received'].includes(m.direction)&&['any','melee','ranged'].includes(m.scope))||Object.hasOwn(universalTemporaryAttributes,m.attributeKey);
     return !compatible||!Number.isFinite(m.delta);
   })))throw new Error('Mecânica interna da condição inválida.');
   return {
@@ -365,6 +379,7 @@ async function applyCard(message, button, publicMessage=null, automatic=false) {
 function bindCard(message,html){
   const root=html instanceof HTMLElement?html:(html?.[0]??html);
   if(!root?.querySelectorAll)return;
+  if(message.getFlag(ns,'resistanceReply')){root.hidden=true;return;}
   const pendingPublic=message.getFlag(ns,'pendingDamagePublic');
   if(pendingPublic?.status==='pending')for(const panel of root.querySelectorAll('[data-mv-pending-damage]')){
     const b=panel.querySelector('[data-mv-roll-damage]');if(!b)continue;
@@ -383,7 +398,7 @@ function bindCard(message,html){
         const panelResistance=panel.querySelector('[data-mv-resistance-request]');
         if(panelResistance){
           const result=publicRecord.resistanceResolved;
-          if(result){
+          if(result&&!panelResistance.querySelector('[data-mv-resistance-result]')){
             panelResistance.innerHTML=`<strong>Resistência resolvida</strong><span>Total ${esc(result.total)} — ${result.passed?'SUCESSO':'FALHA'} — ${esc(result.outcome==='completo'?'Efeito completo':result.outcome==='metade'?'Metade do efeito':'Sem efeito')}</span>`;
           }else{
             const b=panelResistance.querySelector('[data-mv-resistance-roll]');
@@ -401,7 +416,7 @@ function bindCard(message,html){
         const panelResistance=panel.querySelector('[data-mv-resistance-request]');
         if(panelResistance){
           const result=publicRecord.resistanceResolved;
-          if(result){
+          if(result&&!panelResistance.querySelector('[data-mv-resistance-result]')){
             panelResistance.innerHTML=`<strong>Resistência resolvida</strong><span>Total ${esc(result.total)} — ${result.passed?'SUCESSO':'FALHA'} — ${esc(result.outcome==='completo'?'Efeito completo':result.outcome==='metade'?'Metade do efeito':'Sem efeito')}</span>`;
           }else{
             for(const [selector,rolled] of [['[data-mv-resistance-roll]',true]]){

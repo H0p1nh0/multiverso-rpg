@@ -1,11 +1,18 @@
+import {combatCard,combatMetric,combatRolls,rollDetails} from './compact-combat-card.mjs';
+import {attackDeliveries} from './attack-reaction-config.mjs';
+import {acquireUniversalAuthority,verifyUniversalServerAuthority,releaseUniversalAuthority} from './universal-authority.mjs';
+import {attackModes,bondAttackModifier,creatureDistance} from './creature-bonds.mjs';
+import {damageTypes,exactDamageType} from './damage-profile.mjs';
 // Multiverso v0.2.49 — MOTOR PRÓPRIO DE ITENS (independente do Motor de Efeitos).
 // Operações: recuperação, ataque/dano confirmado, conjuração e vínculos de equipamento.
 import {applyItemAttackDamage} from './chat-roll-apply.mjs';
-import {beginAbilityAction,finishAbilityAction} from './action-economy.mjs';
+import {startBleedingAction} from './bleeding-condition.mjs';
+import {beginAbilityAction,combatTick,finishAbilityAction} from './action-economy.mjs';
 import {executeNativeEffectTest} from './native-effects.mjs';
 import {activateItemEffects,hasActivatedItemEffects} from './item-effect-links.mjs';
 import {SKILLS} from './pericia-fields.mjs';
-import {conditionDamageBonus} from './condition-mechanics.mjs';
+import {conditionDamageBonus,incomingAttackAdvantage} from './condition-mechanics.mjs';
+import {universalAbilityOf} from './universal-effects.mjs';
 
 const NS='multiverso-rpg';
 const escape=v=>foundry.utils.escapeHTML(String(v??''));
@@ -15,7 +22,7 @@ const resourceNames={pv:'Vida',pm:'Mana',sta:'Stamina',san:'Sanidade',fluxoextra
 const resourceFields={pv:['pv_atual','pv_max'],pm:['pm_atual','pm_max'],sta:['sta_atual','sta_max'],san:['san_atual','san_max'],fluxoextra:['fluxoextraatual','fluxoextramax']};
 export const ITEM_ACTIONS=[['livre','Livre'],['acao','Ação Padrão'],['movimento','Ação de Movimento'],['bonus','Ação Bônus'],['completa','Ação Completa']];
 export const ITEM_RESOURCES=[['pv','Vida'],['pm','Mana'],['sta','Stamina'],['san','Sanidade'],['fluxoextra','Fluxo Extra']];
-export const ITEM_DAMAGE_TYPES=[['fisico','Físico'],['fogo','Fogo'],['frio','Frio'],['eletrico','Elétrico'],['quimico','Químico'],['psiquico','Psíquico'],['sagrado','Sagrado'],['sombrio','Sombrio'],['verdadeiro','Verdadeiro'],['outro','Outro']];
+export const ITEM_DAMAGE_TYPES=Object.entries(damageTypes);
 export const ITEM_KINDS=[['nenhum','Item comum'],['ataque','Arma / ataque'],['recuperacao','Consumível / recuperação'],['conjurar','Item que conjura habilidade'],['utilitario','Uso utilitário']];
 const busy=new Set();
 export function itemMotorConfig(item){
@@ -23,6 +30,8 @@ export function itemMotorConfig(item){
  return {
   kind:String(raw.kind||'nenhum'),magical:raw.magical===true,requiresEquip:raw.requiresEquip===true,
   syncRequired:raw.syncRequired===true,synced:raw.synced===true,action:String(raw.action||'acao'),
+  attackMode:Object.hasOwn(attackModes,raw.attackMode)?raw.attackMode:'',attackReach:Number(raw.attackReach)>0?Number(raw.attackReach):null,
+  attackDelivery:Object.hasOwn(attackDeliveries,raw.attackDelivery)?raw.attackDelivery:'',
   attackFormula:String(raw.attackFormula||'d20 + força'),damageFormula:String(raw.damageFormula||'1d6'),
   guaranteedEnabled:raw.guaranteedEnabled===true,guaranteedBase:String(raw.guaranteedBase||'forcanumero'),guaranteedInterval:[1,2,3,4].includes(Number(raw.guaranteedInterval))?Number(raw.guaranteedInterval):4,guaranteedBonus:String(raw.guaranteedBonus??'0'),
   damageType:String(raw.damageType||'fisico'),customDamageType:String(raw.customDamageType||''),critical:String(raw.critical??(raw.criticalMultiplier?`${raw.criticalMultiplier}x`:'20')),criticalMultiplier:Math.max(1,number(raw.criticalMultiplier||2)),
@@ -108,6 +117,7 @@ export function validateItemMotor(cfg){
  if(!['manual','curto','intensivo','novo_dia','tempo','evento'].includes(cfg.rechargeMode))throw Error('Tipo de recarga inválido.');
  if(cfg.rechargeMode==='tempo'&&(!Number.isFinite(Number(cfg.rechargeMinutes))||Number(cfg.rechargeMinutes)<1))throw Error('Intervalo de recarga inválido.');
  for(const p of cfg.protections||[]){if(!['resistencia','imunidade','vulnerabilidade','bloqueio','esquiva'].includes(p.type))throw Error('Proteção inválida.');if(p.type==='resistencia'&&p.mode==='flat'&&(!Number.isFinite(Number(p.value))||Number(p.value)<0))throw Error('Valor Flat inválido.');if(['resistencia','imunidade','vulnerabilidade'].includes(p.type)&&p.damageType==='outro'&&!String(p.customDamageType||'').trim())throw Error('Informe o tipo de dano personalizado na proteção.');}
+ if(cfg.attackReach!==null&&(!Number.isFinite(cfg.attackReach)||cfg.attackReach>10000))throw Error('Alcance de arma inválido.');
  if(cfg.enableAttack&&(!validFormula(cfg.attackFormula)||!validFormula(cfg.damageFormula)))throw Error('Fórmulas de ataque e dano inválidas.');
  if(cfg.enableAttack&&cfg.guaranteedEnabled){if(![1,2,3,4].includes(Number(cfg.guaranteedInterval)))throw Error('Proporção do Dano Garantido inválida.');if(!ITEM_FORMULA_FIELDS.some(([key])=>key===cfg.guaranteedBase))throw Error('Selecione um atributo ou perícia para o Dano Garantido.');if(!validFormula(cfg.guaranteedBonus))throw Error('Quantidade adicional de Dano Garantido inválida.');}
  if(cfg.enableRecovery&&!validFormula(cfg.healFormula))throw Error('Fórmula de recuperação inválida.');
@@ -266,9 +276,18 @@ async function dialog(title,content,callback,buttonLabel){
  ],rejectClose:false});
 }
 const TRIGGER_TYPES=new Set(['nenhum','uso','acerto','critico','erro','dano','derrota','receber_dano','esquiva','bloqueio','equipar','desequipar','inicio_turno','fim_turno','ultima_carga']);
+const universalItemEvents={uso:'equipamento_usado',acerto:'ataque_acertado',critico:'ataque_critico',erro:'ataque_errado',
+ dano:'dano_causado',derrota:'inimigo_derrotado',ultima_carga:'ultima_carga'};
 const itemEventLocks=new Set();
-async function runSpecialEffects(item,cfg,event){
+async function runSpecialEffects(item,cfg,event,confirmed=null){
  const source=item?.parent?.items?.get(item.getFlag?.(NS,'itemEffectSourceIdV1'))??[...(item.parent?.items??[])].find(i=>i.getFlag?.(NS,'itemEffectSourceV1')&&i.getFlag?.(NS,'originItemId')===item.id)??null;
+ const type=universalItemEvents[event];
+ if(type&&!confirmed?.viaWeapon&&game.user?.isGM&&game.users?.activeGM?.id===game.user.id&&
+    (confirmed||['uso','ultima_carga'].includes(event))){
+  const id=confirmed?.id??foundry.utils.randomID();
+  Hooks.callAll?.('multiversoVerifiedAbilityEvent',item.parent,{...confirmed,type,id:`equipamento:${item.id}:${id}`,originId:item.id});
+ }
+ if(universalAbilityOf(source))return;
  const slots=source?.getFlag?.(NS,'itemEffectTriggersV1')??{};
  const indices=Object.entries(slots).filter(([slot,trigger])=>TRIGGER_TYPES.has(trigger)&&trigger===event&&Number.isInteger(Number(slot))&&Number(slot)>=1&&Number(slot)<=5).map(([slot])=>Number(slot));
  // Legacy single-trigger config works until customized per effect, but never in parallel.
@@ -324,17 +343,18 @@ async function useRecovery(item,cfg){
  if(!reservation.ok)throw Error(reservation.reason);
  let roll,done=false,before,after;
  try{
+  if(!await startBleedingAction(actor))return false;
   roll=await rollFormula(cfg.healFormula,actor);
   const amount=Math.max(0,Math.floor(Number(roll.total)));
   const [cur,max]=resourceFields[cfg.healResource];
   before=number(target.system?.[cur]);after=Math.min(number(target.system?.[max]),before+amount);
   await target.update({[`system.${cur}`]:after});done=true;
  }finally{
-  const debit=await finishAbilityAction(actor,reservation,{success:done});
+  const debit=await finishAbilityAction(actor,reservation,{success:done,bleedingHandled:true});
   if(done&&!debit.ok)console.error('Multiverso | Falha ao registrar ação da poção',debit);
  }
- const amount=Math.max(0,Math.floor(Number(roll.total)));
- await say(item,'Recuperação',`<p>${escape(item.system?.descricao||'Sem descrição cadastrada.')}</p><div style="border-top:1px solid #6b5436;padding-top:9px"><p><strong>${escape(target.name)}</strong> recuperou <b>${after-before}</b> de ${escape(resourceNames[cfg.healResource])} (${before} → ${after}).</p><p>Fórmula: <b>${escape(cfg.healFormula)}</b> • Total rolado: <b>${amount}</b> • Recuperação aplicada: <b>${after-before}</b>.</p><small>Dados: ${escape(roll.dice?.flatMap(d=>d.results?.filter(r=>r.active!==false).map(r=>r.result)??[]).join(', ')||'sem dados')} • Limite máximo respeitado.</small></div>`,{rolls:[roll]});
+ await say(item,'Recuperação',`<p>${escape(item.system?.descricao||'')}</p><div data-mv-aura-heal-auto="true"><strong>${escape(target.name)}</strong>
+  ${combatRolls([{label:'Recuperação de '+resourceNames[cfg.healResource],roll}])}</div>`,{rolls:[roll]});
  await runSpecialEffects(item,cfg,'uso');
  return true;
 }
@@ -360,7 +380,7 @@ function attackCardMarkup(item,state){
    </div>
    <div style="margin:9px 0;color:#e5d1a9;font:12px/1.5 sans-serif">${res.critical?`<span>${escape(res.criticalDetail||'Crítico')}</span>`:''}${res.guaranteed?`<span> • Dano Garantido +${number(res.guaranteed)}</span>`:''}${res.critical||res.guaranteed?'<br/>':''}Tipo: <b>${escape(res.type||'Físico')}</b>${state.targetName?` • Alvo: <b>${escape(state.targetName)}</b>`:''}</div>
    ${dice(res.dice)}
-   ${applied?`<p style="margin:9px 0 0;color:#a9d9a7;font-weight:bold">✓ Dano aplicado na ficha${state.appliedTargets?.length?`: ${escape(state.appliedTargets.join(', '))}`:''}.</p>`:`<button type="button" data-mv-item-attack-apply style="width:100%;margin-top:10px;padding:9px;border:1px solid #c49d67;border-radius:7px;background:linear-gradient(#5a4227,#2d211b);color:#f6deb2;font-weight:bold;cursor:pointer">Aplicar Dano na Ficha</button><small style="display:block;color:#bea681;margin-top:5px">Ou clique com o botão direito no resultado. Resistências e PV temporários são calculados na aplicação.</small>`}</div>`;
+   ${applied?`<p style="margin:9px 0 0;color:#a9d9a7;font-weight:bold">✓ Dano aplicado na ficha${state.appliedTargets?.length?`: ${escape(state.appliedTargets.join(', '))}`:''}.</p>`:`<button type="button" data-mv-item-attack-apply style="width:100%;margin-top:10px;padding:9px;border:1px solid #c49d67;border-radius:7px;background:linear-gradient(#5a4227,#2d211b);color:#f6deb2;font-weight:bold;cursor:pointer">Aplicar dano</button><small style="display:block;color:#bea681;margin-top:5px">Ou clique com o botão direito no resultado. Resistências e PV temporários são calculados na aplicação.</small>`}</div>`;
  }
  return card(item,header,`<div style="display:grid;gap:6px"><p style="margin:0;color:#ead7b3">${escape(description||'Sem descrição cadastrada.')}</p><div style="border-top:1px solid #6a5134;margin-top:6px;padding-top:9px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>Rolagem: <b>${escape(state.attackFormula)}</b></span>${targetName}</div><div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px"><strong style="color:#f0d09c">Ataque</strong><strong style="font:700 26px Georgia,serif;color:#f6d495">${number(state.attackTotal)}</strong></div>${natural}${dice(state.attackDice)}</div>${action}`)
  .replace('<section class="mv-item-motor-chat"','<section data-mv-item-attack-card class="mv-item-motor-chat"');
@@ -383,7 +403,7 @@ async function resolveAttackCard(message,operation){
   if(operation==='miss'){
    const next={...current,status:'miss'};
    await message.update({content:attackCardMarkup(item,next),[`flags.${NS}.itemAttackCardV1`]:next});
-   await runSpecialEffects(item,itemMotorConfig(item),'erro');
+   await runSpecialEffects(item,itemMotorConfig(item),'erro',{id:message.id,targetUuid:current.targetUuid});
    return;
   }
   if(operation!=='damage')return;
@@ -406,11 +426,11 @@ async function resolveAttackCard(message,operation){
   // sobre o resultado, usando a rotina comum de dano no chat (inclui PV temporário).
   const damageType=cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType;
   const criticalDetail=critical?(criticalRule.mode==='multiplier'?`Crítico ×${criticalRule.multiplier} (${criticalRule.threshold}+)`:`Crítico: +${number(extraRoll?.total)} no dado adicional`):'';
-  const next={...current,status:'hit',damageApplied:false,damageResult:{damageFormula:cfg.damageFormula,evaluatedFormula:damage.formula||cfg.damageFormula,base,total,guaranteed,conditionBonus,critical,criticalDetail,type:damageType,dice:damage.dice?.flatMap(d=>d.results?.filter(r=>r.active!==false).map(r=>r.result)??[])??[]}};
+  const next={...current,status:'hit',damageApplied:false,damageResult:{damageFormula:cfg.damageFormula,evaluatedFormula:damage.formula||cfg.damageFormula,base,total,guaranteed,conditionBonus,critical,criticalDetail,type:damageType,damageOrigin:cfg.damageOrigin,dice:damage.dice?.flatMap(d=>d.results?.filter(r=>r.active!==false).map(r=>r.result)??[])??[]}};
   const rolls=[...(message.rolls??[]),damage,...[extraRoll,bonusRoll].filter(Boolean)];
   await message.update({content:attackCardMarkup(item,next),rolls, [`flags.${NS}.itemAttackCardV1`]:next});
-  await runSpecialEffects(item,itemMotorConfig(item),'acerto');
-  if(critical)await runSpecialEffects(item,itemMotorConfig(item),'critico');
+  await runSpecialEffects(item,itemMotorConfig(item),'acerto',{id:message.id,targetUuid:current.targetUuid});
+  if(critical)await runSpecialEffects(item,itemMotorConfig(item),'critico',{id:message.id,targetUuid:current.targetUuid});
  }catch(error){console.error('Multiverso | Resolver ataque no chat',error);ui.notifications.error(error?.message??'Não foi possível resolver o ataque.');}
  finally{itemAttackLocks.delete(key);}
 }
@@ -429,7 +449,7 @@ async function applyAttackCardDamage(message){
   if(current?.status!=='hit'||current.damageApplied===true)return;
   const target=current.targetUuid?await fromUuid(current.targetUuid):null;
   if(current.targetUuid&&!target){ui.notifications.warn('Alvo do ataque não encontrado. Nenhum dano aplicado.');return;}
-  const result=await applyItemAttackDamage(value,{target,damageType:current.damageResult.type});
+  const result=await applyItemAttackDamage(value,{target,damageType:current.damageResult.type,damageOrigin:current.damageResult.damageOrigin});
   if(!result||!['damage','half'].includes(result.operation)||result.resource!=='pv')return;
   // Persistir bloqueio de uso ANTES de processar eventos para evitar reaplicações.
   const item=await fromUuid(current.itemUuid);
@@ -489,6 +509,125 @@ function attackIntroHtml(item){
  const description=String(item.system?.descricao||'').trim();
  return card(item,'Ataque',`<p style="margin:0 0 8px">${escape(description||'Sem descrição cadastrada.')}</p><p style="color:#d8bd91;margin:0 0 12px">Clique para fazer a rolagem de ataque. O dano ficará disponível depois do resultado.</p><button type="button" data-mv-item-attack-start style="width:100%;background:linear-gradient(#62482b,#372719);color:#f7d9a2;border:1px solid #cba364;border-radius:7px;padding:10px;font-weight:700;cursor:pointer">⚔ Rolar Ataque</button>`).replace('<section class="mv-item-motor-chat"','<section data-mv-item-attack-intro class="mv-item-motor-chat"');
 }
+function attackProfile(cfg){
+ const type=cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType;
+ const delivery=exactDamageType(type)==='psiquico'?'mental':cfg.attackDelivery==='projectile'&&cfg.attackMode!=='ranged'?'':cfg.attackDelivery;
+ return {mode:cfg.attackMode||null,origin:cfg.magical?'magico':'fisico',...(delivery?{delivery}:{})};
+}
+async function confirmAttackContext(item,attack){
+ const profile={...attackProfile(itemMotorConfig(item)),...attack.profile};
+ profile.mode||=itemMotorConfig(item).attackMode||null;
+ if(attack.targetUuid&&profile.mode)return {...attack,profile};
+ const source=item.parent;
+ const selected=[...(game.user.targets??[])].map(token=>token.actor).filter(actor=>actor&&actor.uuid!==source.uuid);
+ const candidates=[...new Map([...selected,...game.actors.filter(actor=>actor.visible&&actor.uuid!==source.uuid)]
+  .map(actor=>[actor.uuid,actor])).values()];
+ const targets=attack.targetUuid?'':`<label>Alvo <select name="target"><option value="">Sem alvo vinculado</option>${candidates.map(actor=>
+  `<option value="${escape(actor.uuid)}" ${selected.length===1&&selected[0]===actor?'selected':''}>${escape(actor.name)}</option>`).join('')}</select></label>`;
+ const modes=profile.mode?'':`<label>Tipo de ataque <select name="mode"><option value="">Não especificado</option>${Object.entries(attackModes)
+  .map(([mode,label])=>`<option value="${mode}">${escape(label)}</option>`).join('')}</select></label>`;
+ const choice=await dialog(`Confirmar acerto · ${item.name}`,`<div class="mv-item-dialog">${targets}${modes}</div>`,form=>({
+  target:form.querySelector('[name="target"]')?.value,mode:form.querySelector('[name="mode"]')?.value
+ }),'Confirmar acerto e rolar dano');
+ if(!choice)return null;
+ const target=candidates.find(actor=>actor.uuid===choice.target);
+ return {...attack,targetUuid:attack.targetUuid||target?.uuid||'',targetName:attack.targetName||target?.name||'',
+  profile:{...profile,mode:profile.mode||choice.mode||null}};
+}
+function withBondModifier(formula,actor,target,cfg){
+ const adjustment=bondAttackModifier(actor,target,attackProfile(cfg));
+ return adjustment?`(${formula}) ${adjustment<0?'-':'+'} ${Math.abs(adjustment)}`:formula;
+}
+export function nativeCombatCard(item,state,attack,damage=null,detailed=null){
+ const defense=state.defense;
+ const outcome=damage?.redirected?'Projétil redirecionado':state.status==='miss'?(defense?.cancelled||defense?.succeeded?'Defendido':'Erro'):
+  (damage?.critical||state.critical)?'Crítico':defense?.partial?'Defesa parcial':damage||defense&&defense.choice!=='manual'?'Acerto':'Ataque pendente';
+ const metric=combatMetric('Ataque',state.attackTotal,rollDetails(state.attackTotal,attack,state.attackFormula));
+ const damageMetric=damage?combatMetric('Dano',damage.total,rollDetails(damage.total,detailed,damage.formulaLabel??detailed?.formula),
+    'data-mv-native-damage-result title="Aplicar dano com o botão direito"') : '';
+ return combatCard({name:item.name,source:item.parent.name,img:item.img,target:state.targetName,status:outcome,
+    attack:metric,damage:damageMetric,description:item.system?.descricao});
+}
+async function publishNativeWeaponRoll(item,attack,attackFormula,cfg,current,message=null,id=null){
+ const actor=item.parent;
+ const natural=attack.dice?.find(d=>Number(d.faces)===20)?.results?.find(r=>r.active!==false)?.result;
+ const profile=attackProfile(cfg);
+ const tick=combatTick();
+ const attackState={status:'pending',itemUuid:item.uuid,targetUuid:current.targetUuid||'',targetName:current.targetName||'',
+  attackFormula,attackTotal:Number(attack.total),natural:Number.isInteger(natural)?natural:null,
+  ...(profile.mode&&current.targetUuid&&tick&&game.users?.activeGM?{reactionWindow:{expires:Date.now()+600000,tick}}:{}),
+  attackConfig:{critical:cfg.critical,damageFormula:cfg.damageFormula,damageOrigin:profile.origin,damageType:cfg.damageType,
+    customDamageType:cfg.customDamageType,guaranteedEnabled:cfg.guaranteedEnabled,guaranteedBase:cfg.guaranteedBase,
+    guaranteedInterval:cfg.guaranteedInterval,guaranteedBonus:cfg.guaranteedBonus},profile};
+ const payload={content:nativeCombatCard(item,attackState,attack),rolls:[attack]};
+ if(message)return message.update({...payload,
+    [`flags.${NS}.itemAttackPromptV2`]:{...current,status:'rolled',attackMessageId:message.id},
+    [`flags.${NS}.itemAttackRollV2`]:attackState});
+ return ChatMessage.create({_id:id,speaker:ChatMessage.getSpeaker({actor}),...payload,
+    flags:{[NS]:{itemAttackRollV2:attackState,universalBondWeapon:true}}},{keepId:true});
+}
+const weaponFlag='universalBondWeapons';
+export function assertBondWeapon(plan,spec){
+ const {item,target,cfg}=plan,live=itemMotorConfig(item);
+ checkUse(item,live);
+ if(!live.enableAttack||!live.attackReach||spec.weaponMode&&live.attackMode!==spec.weaponMode||
+    !item.parent.items.get(item.id)||JSON.stringify(cfg)!==JSON.stringify(live))
+     throw Error('A arma ou sua configuração mudou durante a ativação.');
+ if(creatureDistance(item.parent,target)>live.attackReach+.001)throw Error('O alvo original está fora do alcance da arma.');
+}
+export async function prepareBondWeapon(actor,target,spec){
+ const choices=Array.from(actor.items??[]).filter(item=>{
+    const cfg=itemMotorConfig(item);
+    return item.type==='equipamento'&&cfg.enableAttack&&cfg.attackReach&&(!spec.weaponMode||cfg.attackMode===spec.weaponMode)&&
+        grantActive(item,cfg)&&(!cfg.chargesEnabled||cfg.chargesCurrent>=cfg.chargeCost)&&creatureDistance(actor,target)<=cfg.attackReach+.001;
+ });
+ if(!choices.length)throw Error('Nenhuma arma disponível está ao alcance do alvo original.');
+ const choice=choices.length===1?choices[0].id:await dialog('Arma da ativação',
+    `<label>Arma contra ${escape(target.name)}<select name="weapon">${choices.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select></label>`,
+    form=>form.querySelector('[name="weapon"]')?.value,'Usar arma');
+ const item=choices.find(candidate=>candidate.id===choice);
+ if(!item)return null;
+ const cfg=itemMotorConfig(item),plan={item,target,cfg};
+ assertBondWeapon(plan,spec);
+ let formula=cfg.attackFormula;
+ if(incomingAttackAdvantage(target)&&[...formula.matchAll(/\b1?d20\b/gi)].length===1)formula=formula.replace(/\b1?d20\b/i,'2d20kh1');
+ formula=withBondModifier(formula,actor,target,cfg);
+ const attack=await rollFormula(formula,actor);
+ return {...plan,receipt:{id:foundry.utils.randomID(),itemUuid:item.uuid,targetUuid:target.uuid,targetName:target.name,cfg,formula,roll:attack.toJSON()}};
+}
+export const bondWeaponPatch=plan=>plan?{[`flags.${NS}.${weaponFlag}.${plan.receipt.id}`]:plan.receipt}:{};
+export async function publishBondWeapon(actor,receipt){
+ const item=await fromUuid(receipt.itemUuid);
+ if(!item||item.parent?.uuid!==actor.uuid)throw Error('A arma da ativação precisa estar na ficha para publicar o card.');
+ if(!item.getFlag(NS,'universalBondWeaponDebits')?.[receipt.id]){
+    const live=itemMotorConfig(item),patch={[`flags.${NS}.universalBondWeaponDebits.${receipt.id}`]:true};
+    if(live.chargesEnabled){
+        if(live.chargesCurrent<receipt.cfg.chargeCost)throw Error('Cargas insuficientes para publicar o ataque vinculado.');
+        patch[`flags.${NS}.itemMotorV1.chargesCurrent`]=live.chargesCurrent-receipt.cfg.chargeCost;
+    }
+    if(live.consume){
+        if(number(item.system.quantidade)<1)throw Error('A arma consumível está indisponível.');
+        patch['system.quantidade']=number(item.system.quantidade)-1;
+    }
+    if(live.consume||live.chargesEnabled)await item.update(patch);
+ }
+ if(!game.messages.get(receipt.id))await publishNativeWeaponRoll(item,Roll.fromData(receipt.roll),receipt.formula,receipt.cfg,receipt,null,receipt.id);
+ await actor.update({[`flags.${NS}.${weaponFlag}.-=${receipt.id}`]:null});
+}
+export async function resumeBondWeapons(){
+ if(!game.user?.isGM||game.users?.activeGM?.id!==game.user.id)return;
+ const actors=new Map(Array.from(game.actors??[]).map(actor=>[actor.uuid,actor]));
+ for(const scene of game.scenes??[])for(const token of scene.tokens??[])if(token.actor)actors.set(token.actor.uuid,token.actor);
+ for(const actor of actors.values())for(const receipt of Object.values(actor.getFlag(NS,weaponFlag)??{})){
+    let authority;
+    try{
+      authority=await acquireUniversalAuthority();
+      await verifyUniversalServerAuthority(authority);
+      if(actor.getFlag(NS,weaponFlag)?.[receipt.id])await publishBondWeapon(actor,receipt);
+    }catch(error){console.error('Multiverso | Retomar ataque vinculado',error);}
+    finally{if(authority)await releaseUniversalAuthority(authority);}
+ }
+}
 async function beginNativeItemAttack(message){
  const id=message?.id;
  if(!id||itemAttackLocks.has(id))return;
@@ -507,27 +646,21 @@ async function beginNativeItemAttack(message){
   const reservation=beginAbilityAction(actor,cfg.action);
   if(!reservation.ok)throw Error(reservation.reason);
   let attack,rolled=false;
-  try{attack=await rollFormula(cfg.attackFormula,actor);rolled=true;}
+  let attackFormula=cfg.attackFormula;
+  try{
+   if(!await startBleedingAction(actor))return false;
+   const target=current.targetUuid?await fromUuid(current.targetUuid).catch(()=>null):null;
+   if(incomingAttackAdvantage(target)&&[...attackFormula.matchAll(/\b1?d20\b/gi)].length===1)
+    attackFormula=attackFormula.replace(/\b1?d20\b/i,'2d20kh1');
+   attackFormula=withBondModifier(attackFormula,actor,target,cfg);
+   attack=await rollFormula(attackFormula,actor);
+   rolled=true;
+  }
   finally{
-   const receipt=await finishAbilityAction(actor,reservation,{success:rolled});
+   const receipt=await finishAbilityAction(actor,reservation,{success:rolled,bleedingHandled:true});
    if(rolled&&!receipt.ok)console.error('Multiverso | Falha ao contabilizar ação de ataque',receipt);
   }
-  const naturalResult=attack.dice?.find(d=>number(d.faces)===20)?.results?.find(r=>r.active!==false)?.result;
-  const natural=naturalResult===undefined?null:Number(naturalResult);
-  const attackState={status:'pending',itemUuid:item.uuid,targetUuid:current.targetUuid||'',targetName:current.targetName||'',attackFormula:cfg.attackFormula,attackTotal:number(attack.total),natural:Number.isInteger(natural)?natural:null,attackConfig:{critical:cfg.critical,damageFormula:cfg.damageFormula,damageType:cfg.damageType,customDamageType:cfg.customDamageType,guaranteedEnabled:cfg.guaranteedEnabled,guaranteedBase:cfg.guaranteedBase,guaranteedInterval:cfg.guaranteedInterval,guaranteedBonus:cfg.guaranteedBonus}};
-  // Um cartão por item/ataque: a rolagem é renderizada pelo próprio Roll do
-  // Foundry DENTRO do cartão de apresentação que já existe no chat.
-  // A segunda mensagem, separada, será reservada somente ao dano.
-  const desc=String(item.system?.descricao||'').trim();
-  const renderedAttack=await attack.render();
-  const nextPrompt={...current,status:'rolled',attackMessageId:message.id};
-  const attackBody=`<p class="mv-item-attack-desc">${escape(desc||'Sem descrição cadastrada.')}</p>${current.targetName?`<p class="mv-item-attack-target">Alvo: <b>${escape(current.targetName)}</b></p>`:''}<div class="mv-item-attack-native-roll"><span class="mv-item-attack-roll-label">ROLAGEM DE ATAQUE</span>${renderedAttack}</div>`;
-  await message.update({
-    content:card(item,'Ataque',attackBody),
-    rolls:[attack],
-    [`flags.${NS}.itemAttackPromptV2`]:nextPrompt,
-    [`flags.${NS}.itemAttackRollV2`]:attackState
-  });
+  await publishNativeWeaponRoll(item,attack,attackFormula,cfg,current,message);
   // Unidades e cargas somente são consumidas quando o ataque é rolado.
   try{await consumeItem(item,cfg);}catch(error){console.error('Multiverso | Consumo após ataque',error);ui.notifications.error('Ataque rolado, mas não foi possível registrar o consumo. Confira o item antes de usar novamente.');}
   await runSpecialEffects(item,cfg,'uso');
@@ -551,6 +684,21 @@ function damageExpression(cfg,actor,natural){
  }
  return {formula,critical,rule,guaranteed};
 }
+export async function rollPendingWeaponDamage(messageId,item,current){
+ const cfg=current.attackConfig,actor=item.parent;
+ if(!cfg)throw Error('Configuração do ataque não encontrada.');
+ const info=damageExpression(cfg,actor,current.natural);
+ const damage=new Roll(current.defense?.choice==='esquiva'&&current.defense.partial?'floor(('+info.formula+')/2)':info.formula,actor.system?.toObject?.()??{});
+ await damage.evaluate();
+ const total=Math.max(0,Math.floor(Number(damage.total)));
+ if(!Number.isFinite(total))throw Error('A rolagem de dano retornou um valor inválido.');
+ const detail={status:'ready',attackMessageId:messageId,itemUuid:item.uuid,targetUuid:current.targetUuid||'',
+   damageType:cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType,damageOrigin:cfg.damageOrigin,
+   profile:current.profile,total,critical:info.critical,guaranteed:cfg.guaranteedEnabled?info.guaranteed:null,
+   multiplier:info.critical&&info.rule.mode==='multiplier'?info.rule.multiplier:null,
+   formulaLabel:`${cfg.damageFormula}${cfg.guaranteedEnabled?' + Dano Garantido':''}`};
+ return {damage,detail};
+}
 async function resolveNativeItemAttack(message,operation){
  const id=message?.id;
  if(!id||itemAttackLocks.has(id))return;
@@ -561,28 +709,28 @@ async function resolveNativeItemAttack(message,operation){
  if(!item||!actor||!own(actor))throw Error('A origem deste ataque não está disponível.');
  itemAttackLocks.add(id);
  try{
-  const current=message.getFlag(NS,'itemAttackRollV2');
+  let current=message.getFlag(NS,'itemAttackRollV2');
   if(current?.status!=='pending')return;
+  if(current.reactionWindow?.expires>Date.now()&&current.reactionWindow.tick===combatTick()&&!current.defense)
+   throw Error('Aguarde a janela de defesa ou selecione Deixar para o mestre nela.');
   if(operation==='miss'){
-   await message.setFlag(NS,'itemAttackRollV2',{...current,status:'miss'});
-   await runSpecialEffects(item,itemMotorConfig(item),'erro');
+   await message.update({content:nativeCombatCard(item,{...current,status:'miss'},message.rolls[0]),[`flags.${NS}.itemAttackRollV2`]:{...current,status:'miss'}});
+   await runSpecialEffects(item,itemMotorConfig(item),'erro',{id:message.id,targetUuid:current.targetUuid,viaWeapon:true});
    return;
   }
   if(operation!=='damage')return;
-  const cfg=current.attackConfig;
-  if(!cfg)throw Error('Configuração do ataque não encontrada.');
-  const info=damageExpression(cfg,actor,current.natural);
-  const damage=new Roll(info.formula,actor.system?.toObject?.()??{});
-  await damage.evaluate();
-  const total=Math.max(0,Math.floor(Number(damage.total)));
-  if(!Number.isFinite(total))throw Error('A rolagem de dano retornou um valor inválido.');
-  const damageType=cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType;
-  const flavor=`<section class="mv-item-damage-flavor"><strong>Dano — ${escape(item.name)}</strong><small>Fórmula: ${escape(cfg.damageFormula)} • Tipo: ${escape(damageType||'Físico')}</small>${info.critical?`<small>Crítico ${info.rule.mode==='multiplier'?`×${info.rule.multiplier} (natural ${info.rule.threshold}+)`:'(dado adicional)'}</small>`:''}${cfg.guaranteedEnabled?`<small>Dano Garantido: +${info.guaranteed} na base (${[1,2,3,4].includes(Number(cfg.guaranteedInterval))?cfg.guaranteedInterval:4} ponto(s) por +1), mais ${escape(cfg.guaranteedBonus)}</small>`:''}</section>`;
-  const native=await damage.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor,flags:{[NS]:{itemDamageRollV2:{status:'ready',attackMessageId:message.id,itemUuid:item.uuid,targetUuid:current.targetUuid||'',damageType,total,critical:info.critical,formulaLabel:`${cfg.damageFormula}${cfg.guaranteedEnabled?' + Dano Garantido':''}`}}}});
-  if(!native)throw Error('Não foi possível publicar a rolagem de dano.');
-  await message.setFlag(NS,'itemAttackRollV2',{...current,status:'damage',damageMessageId:native.id});
-  await runSpecialEffects(item,itemMotorConfig(item),'acerto');
-  if(info.critical)await runSpecialEffects(item,itemMotorConfig(item),'critico');
+  current=await confirmAttackContext(item,current);
+  const live=message.getFlag(NS,'itemAttackRollV2');
+  if(!current||live?.status!=='pending'||live.reactionWindow?.expires>Date.now()&&live.reactionWindow.tick===combatTick()&&!live.defense)return;
+  current={...current,defense:live.defense};
+  const {damage,detail}=await rollPendingWeaponDamage(message.id,item,current);
+  const finalState=message.getFlag(NS,'itemAttackRollV2');
+  if(finalState?.status!=='pending'||finalState.reactionWindow?.expires>Date.now()&&finalState.reactionWindow.tick===combatTick()&&!finalState.defense)return;
+  const next={...current,status:'damage',damageMessageId:message.id,critical:detail.critical};
+  await message.update({content:nativeCombatCard(item,next,message.rolls[0],detail,damage),rolls:[...message.rolls,damage],
+    [`flags.${NS}.itemAttackRollV2`]:next,[`flags.${NS}.itemDamageRollV2`]:detail});
+  await runSpecialEffects(item,itemMotorConfig(item),'acerto',{id:message.id,targetUuid:current.targetUuid,viaWeapon:true});
+  if(detail.critical)await runSpecialEffects(item,itemMotorConfig(item),'critico',{id:message.id,targetUuid:current.targetUuid,viaWeapon:true});
  }finally{itemAttackLocks.delete(id);}
 }
 async function applyNativeItemDamage(message){
@@ -599,10 +747,19 @@ async function applyNativeItemDamage(message){
   if(current?.status!=='ready')return;
   const target=current.targetUuid?await fromUuid(current.targetUuid):null;
   if(current.targetUuid&&!target)throw Error('O alvo original não foi encontrado.');
-  const result=await applyItemAttackDamage(current.total,{target,damageType:current.damageType});
+  if(current.redirected&&(!game.user.isGM||game.users.activeGM?.id!==game.user.id))
+   throw Error('O mestre ativo aplica o dano redirecionado.');
+  const receiptId=current.redirected?'redirect-'+id:undefined;
+  if(receiptId&&target?.getFlag(NS,'universalDamageApplied')?.[receiptId]){
+   await message.setFlag(NS,'itemDamageRollV2',{...current,status:'applied'});
+   return;
+  }
+  const result=await applyItemAttackDamage(current.total,{target,damageType:current.damageType,damageOrigin:current.damageOrigin,
+   ...(receiptId?{receiptId,sourceUuid:current.redirectedByUuid,attack:current.profile}:{})});
   if(!result||!['damage','half'].includes(result.operation)||result.resource!=='pv')return;
   const changed=result.changed??[];
-  await message.setFlag(NS,'itemDamageRollV2',{...current,status:'applied',appliedTargets:changed.map(x=>x.actor.name)});
+  await message.setFlag(NS,'itemDamageRollV2',{...current,status:'applied',appliedTargets:changed.map(x=>x.actor.name),
+   verifiedTargets:changed.filter(x=>x.appliedValue>0&&x.before>0).map(x=>({uuid:x.actor.uuid,amount:Math.min(x.before,x.appliedValue)}))});
   for(const change of changed){
    if(change.appliedValue>0)for(const defense of change.actor.items??[]){
     if(defense.type==='equipamento'&&defense.system?.equipado){
@@ -610,9 +767,13 @@ async function applyNativeItemDamage(message){
     }
    }
   }
+  if(current.redirected)return;
   const cfg=itemMotorConfig(item);
-  if(changed.some(x=>x.appliedValue>0))await runSpecialEffects(item,cfg,'dano');
-  if(changed.some(x=>number(x.actor.system?.pv_atual)<=0&&x.appliedValue>0))await runSpecialEffects(item,cfg,'derrota');
+  const dealt=changed.find(x=>x.appliedValue>0);
+  if(dealt)await runSpecialEffects(item,cfg,'dano',{id:message.id,targetUuid:dealt.actor.uuid,amount:dealt.appliedValue,viaWeapon:true});
+  const defeated=changed.find(x=>x.before>0&&number(x.actor.system?.pv_atual)<=0&&x.appliedValue>0);
+  if(defeated)await runSpecialEffects(item,cfg,'derrota',{id:message.id,targetUuid:defeated.actor.uuid});
+  else if(changed.some(x=>number(x.actor.system?.pv_atual)<=0&&x.appliedValue>0))await runSpecialEffects(item,cfg,'derrota');
  }finally{itemAttackLocks.delete(id);}
 }
 function addNativeItemActions(message,root){
@@ -632,11 +793,11 @@ function addNativeItemActions(message,root){
   }
   return;
  }
- if(attack){
+ if(attack&&!damage){
   if(root.querySelector('.mv-item-native-actions'))return;
   const panel=document.createElement('div');
   panel.className='mv-item-native-actions';
-  if(attack.status==='pending')panel.innerHTML=`<button type="button" data-mv-native-damage>⚔ Rolar Dano</button><button type="button" class="mv-native-discard" data-mv-native-discard>Descartar Ataque</button><small>Depois da Esquiva/Bloqueio, role o dano somente se acertou.</small>`;
+  if(attack.status==='pending')panel.innerHTML=`<button type="button" data-mv-native-damage>⚔ Rolar Dano</button><button type="button" class="mv-native-discard" data-mv-native-discard>Descartar Ataque</button>`;
   else if(attack.status==='miss')panel.innerHTML='<small>Ataque errado ou defendido — sem dano.</small>';
   else if(attack.status==='damage')return; // Não repetir aviso desnecessário sob o cartão de ataque.
   else panel.innerHTML='';
@@ -658,7 +819,7 @@ function addNativeItemActions(message,root){
  if(damage){
   // Apenas a apresentação usa a fórmula amigável. O Roll nativo mantém a
   // fórmula real, dados e resultado para conferência e aplicação de dano.
-  const visibleFormula=root.querySelector('.dice-roll .dice-formula');
+  const visibleFormula=root.querySelector('[data-mv-native-damage-result] .dice-formula');
   if(visibleFormula && damage.formulaLabel){
     if(!visibleFormula.dataset.mvTechnicalFormula)visibleFormula.dataset.mvTechnicalFormula=visibleFormula.textContent;
     visibleFormula.title='Fórmula interna: '+visibleFormula.dataset.mvTechnicalFormula;
@@ -667,7 +828,7 @@ function addNativeItemActions(message,root){
   if(root.querySelector('.mv-item-native-actions'))return;
   const panel=document.createElement('div');
   panel.className='mv-item-native-actions';
-  if(damage.status==='ready')panel.innerHTML='<button type="button" data-mv-native-apply>Aplicar Dano na Ficha</button><small>Também pode clicar com o botão direito no resultado do dano.</small>';
+  if(damage.status==='ready')panel.innerHTML='<button type="button" data-mv-native-apply>Aplicar Dano na Ficha</button>';
   else panel.innerHTML='<small>✓ Dano já aplicado na ficha.</small>';
   host.append(panel);
   const act=async()=>{
@@ -677,7 +838,7 @@ function addNativeItemActions(message,root){
   };
   panel.querySelector('[data-mv-native-apply]')?.addEventListener('click',act);
   root.addEventListener('contextmenu',event=>{
-   if(!event.target?.closest?.('.dice-roll'))return;
+   if(!event.target?.closest?.('[data-mv-native-damage-result]'))return;
    event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();
    if(damage.status==='ready')void act();
   },true);
@@ -775,6 +936,7 @@ export async function useItemMotor(item,{operationOverride=null,operationMode='u
    if(ok)await runSpecialEffects(item,cfg,'uso');
   }else if(operation==='utilitario'||operation==='nenhum'){
    ok=Boolean(await foundry.applications.api.DialogV2.confirm({window:{title:`Usar ${item.name}`},content:`<div class="mv-item-dialog"><h3>${escape(item.name)}</h3><p>${escape(item.system?.descricao||cfg.note||'Utilização narrativa do item.')}</p></div>`,rejectClose:false}));
+   if(ok)ok=await startBleedingAction(actor);
    if(ok){
     // Um uso = um cartão visível quando o motor original publicar o efeito.
     // Não recriar os efeitos; os planos privados e botões continuam intactos.

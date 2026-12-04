@@ -2,6 +2,7 @@ import {passiveAttributeBonuses} from './passive-attributes.mjs';
 // Visão Geral nativa — reconstruída a partir de ficha-skills.js (legado: montarVisaoGeral,
 // atualizarVisaoGeral, abrirGerenciadorTestes e MV_ATRIBUTOS/PERICIAS_TESTES).
 // Mantém dados em system.* e usa o rolador V8 já testado; não depende de CSB.
+import {conditionTestModifiers} from './condition-mechanics.mjs';
 import {rollOriginalResistance} from './resistance-test.mjs';
 import {SKILLS} from './pericia-fields.mjs';
 import {rememberLastActor} from './chat-roll-apply.mjs';
@@ -51,30 +52,33 @@ const checked=(actor,key)=>prop(actor,key)===true||prop(actor,key)==='true'||pro
 const favorites=actor=>(Array.isArray(actor.flags?.multiverso?.periciasFavoritas)?actor.flags.multiverso.periciasFavoritas:[]).filter(key=>SKILLS.some(s=>s[0]===key)).slice(0,6);
 // A mesma lista de efeitos fixos usada pelo rolador informa o total visual.
 // Efeitos opcionais, vantagem/desvantagem e dados não são incorporados ao valor fixo.
-function fixedTestBonus(actor,key){
+function fixedTestBonuses(actor,key){
  const name=tests.get(key)?.[1]??key;
  const legacy=globalThis.MultiversoEfeitos?.modoTestePassivo?.(actor,key)
    ??globalThis.MultiversoEfeitos?.modoTestePassivo?.(actor,name)??{};
  const native=passiveTests(actor,name);
- const sources=[...(legacy.fontes??[]),...(legacy.modificadores??[]),...native.fixed];
- return sources.reduce((total,source)=>{
-  if(String(source.definicao??'fixo')==='escolhido'||source.escolhidoAoUsar)return total;
+ const current=conditionTestModifiers(actor,key).filter(effect=>effect.uses!=='once')
+   .map(effect=>({tipo:effect.mode,item:effect.name,formula:effect.formula}));
+ const sources=[...(legacy.fontes??[]),...(legacy.modificadores??[]),...native.fixed,...current];
+ return sources.flatMap(source=>{
+  if(String(source.definicao??'fixo')==='escolhido'||source.escolhidoAoUsar)return [];
   const kind=String(source.tipo??'').toLowerCase().trim();
-  if(!['bonus','penalidade'].includes(kind))return total;
+  if(!['bonus','penalidade'].includes(kind))return [];
   const formula=String(source.formula??'').trim();
   // Dados são calculados no momento da rolagem, não na ficha.
-  if(!/^[+\-]?\d+(?:[.,]\d+)?$/.test(formula))return total;
+  if(!/^[+\-]?\d+(?:[.,]\d+)?$/.test(formula))return [];
   const value=Number(formula.replace(',','.'));
-  return total+(kind==='penalidade'?-value:value);
- },0);
+  return [{name:source.item||source.nome||'Efeito',delta:kind==='penalidade'?-Math.abs(value):value}];
+ });
 }
 export function testSummary(actor,key){
  const base=numeric(prop(actor,key));const prof=[1,2,3].filter(n=>checked(actor,`${key}_prof${n}`)).length;
  const imp=['','2'].filter(s=>checked(actor,`${key}_impasse${s}`)).length;
  const marks=resolveTestMarks(prof,imp);
- const effectBonus=fixedTestBonus(actor,key);
- const total=Math.min(15,base)+marks.net+effectBonus;
- return {base,prof,imp,effectBonus,total,marks};
+ const sources=fixedTestBonuses(actor,key);
+ const effectBonus=sources.reduce((total,source)=>total+source.delta,0);
+ const total=(actor.type==='npc'?base:Math.min(15,base))+marks.net+effectBonus;
+ return {base,prof,imp,effectBonus,total,marks,sources};
 }
 
 const signed=n=>`${n>=0?'+':''}${n}`;
@@ -84,18 +88,18 @@ const input=(actor,key,label,attrs='')=>`<input type="number" data-mv-visao-edit
 function attributeDisplay(actor,key){
  const summary=testSummary(actor,key);
  const storedBase=numeric(actor._source?.system?.[key]??baseProp(actor,key));
- return {total:summary.total,base:storedBase,bonus:summary.total-storedBase};
+ return {total:summary.total,base:storedBase,bonus:summary.total-storedBase,sources:summary.sources};
 }
-function attributeBonusBadge(actor,key){
- const {base,bonus}=attributeDisplay(actor,key);
- if(!bonus)return '';
- return `<span class="mv-v-attribute-bonus" title="Base ${base}; bônus ${signed(bonus)}">Base ${base} · Bônus ${signed(bonus)}</span>`;
+const modifierTooltip=({sources=[]})=>sources.map(({name,delta})=>name+' '+signed(delta)).join(' · ');
+function attributeBonusBadge({base,bonus,sources}){
+ if(!bonus&&!sources.length)return '';
+ return `<span class="mv-v-attribute-bonus" title="${esc(modifierTooltip({sources})||('Base '+base+' · Ajustes '+signed(bonus)))}">Base ${base} · Ajustes ${signed(bonus)}</span>`;
 }
 function cardAttr(actor,[key,name,icon]){
  const display=attributeDisplay(actor,key);
  return `<div class="mv-v-attr" data-mv-v-roll="${key}" title="Clique no card para rolar ${esc(name)}; clique no campo numérico para editar a base do atributo">
  <i class="fa-solid ${icon}" aria-hidden="true"></i><span class="mv-v-attr-title">${esc(name)}</span>
- <input type="number" data-mv-visao-edit="${key}" value="${display.total}" aria-label="${esc(name)} (total; edição altera apenas a base)">${attributeBonusBadge(actor,key)}<span class="mv-v-dice"><i class="fa-solid fa-dice-d20"></i> Rolar teste</span></div>`;
+ <input type="number" data-mv-visao-edit="${key}" value="${display.total}" aria-label="${esc(name)} (total; edição altera apenas a base)">${attributeBonusBadge(display)}<span class="mv-v-dice"><i class="fa-solid fa-dice-d20"></i> Rolar teste</span></div>`;
 }
 function flux(actor,name,code,ico,current,max){return `<div class="mv-v-flux">
  <i class="fa-solid ${ico}" aria-hidden="true"></i><span class="mv-v-flux-title">${name} <small>(${code})</small></span>
@@ -113,7 +117,7 @@ export function renderVision(actor){
     <i class="fa-solid ${icon} mv-v-favorite-icon" aria-hidden="true"></i>
     <strong class="mv-v-favorite-total">${signed(summary.total)}</strong>
     <span class="mv-v-favorite-name">${name}</span>
-    ${summary.total!==summary.base?`<span class="mv-v-favorite-breakdown" title="Valor-base ${summary.base}; bônus de proficiências, impasses e efeitos ${signed(summary.total-summary.base)}">Base ${signed(summary.base)} · Bônus ${signed(summary.total-summary.base)}</span>`:''}
+    ${summary.total!==summary.base?`<span class="mv-v-favorite-breakdown" title="${esc(modifierTooltip(summary)||'Proficiências e impasses')}">Base ${signed(summary.base)} · Bônus ${signed(summary.total-summary.base)}</span>`:''}
     <span class="mv-v-favorite-hint"><i class="fa-solid fa-dice-d20" aria-hidden="true"></i> Rolar teste</span>
   </button>`;
  }).join('');
@@ -155,7 +159,7 @@ function managerRow(actor,[key,name],includeFavorite){const d=testSummary(actor,
  return `<div class="mv-v-manager-row" data-mv-v-test="${key}">
  ${includeFavorite?`<button type="button" class="mv-v-fav-toggle ${fav?'is-on':''}" data-mv-v-fav="${key}" title="${fav?'Remover':'Adicionar'} favorito"><i class="fa-${fav?'solid':'regular'} fa-star"></i></button>`:'<span></span>'}
  <span class="mv-v-test-name">${esc(name)}</span>${input(actor,key,`Valor base de ${name}`,'data-mv-v-test-base')}
- <span class="mv-v-marks">${prof}</span><span class="mv-v-marks">${imp}</span><output data-mv-v-total="${key}">${signed(d.total)}</output>
+ <span class="mv-v-marks">${prof}</span><span class="mv-v-marks">${imp}</span><output data-mv-v-total="${key}" title="${esc(modifierTooltip(d))}">${signed(d.total)}</output>
  ${includeFavorite?`<button type="button" class="mv-v-roll" data-mv-v-test-roll="${key}" title="Rolar ${esc(name)}"><i class="fa-solid fa-dice-d20"></i></button>`:'<span></span>'}</div>`;
 }
 const group=(actor,title,list,fav)=>`<section class="mv-v-manager-section"><h3>${title}</h3><div class="mv-v-manager-header"><span>${fav?'★':''}</span><span>TESTE</span><span>VALOR</span><span>PROFICIÊNCIA</span><span>IMPASSES (2)</span><span>TOTAL</span><span>ROLAR</span></div>${list.map(t=>managerRow(actor,t,fav)).join('')}</section>`;

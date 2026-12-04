@@ -1,5 +1,7 @@
+import {combatCard,combatMetric,rollDetails} from './compact-combat-card.mjs';
+import {itemDamageOrigin} from './damage-profile.mjs';
 import {selectedExternalTokens} from './selected-targets.mjs';
-import {passiveDamage, damageTypeLabel} from './passive-bonuses.mjs';
+import {passiveDamage} from './passive-bonuses.mjs';
 // Experimental: múltiplos alvos / efeitos imediatos, um card público por ativação.
 // Referência: motor-efeitos.js: grupoResistenciaPendente (agrupar pelo nome do teste,
 // comparar cada efeito à sua própria DT), e macro Rolar teste V8.
@@ -11,7 +13,7 @@ import {getLastInteractedActor} from './chat-roll-apply.mjs';
 import {availableFluxes,fluxById} from './extra-flux.mjs';
 import {usageStatus,takeUsage,restoreUsage} from './skill-uses.mjs';
 import {askActivationChoices,activationChoiceValue} from './activation-choices.mjs';
-import {resolveDamageProtection} from './damage-protection.mjs';
+import {resolveMultiTargetDamage} from './damage-protection.mjs';
 const NS='multiverso-rpg';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -76,9 +78,6 @@ function display(messageData){
   // One shared button for all targets. Only actors with recorded tests appear below it.
   const groupsList=messageData.groups??[];
   const limit=Number.isInteger(messageData.limit)?messageData.limit:null;
-  const totalTests=targets.reduce((n,t)=>n+groupsList.filter(g=>Number.isFinite(t.tests?.[g.key])).length,0);
-  const expectedTests=limit===null?null:limit*groupsList.length;
-  const remaining=expectedTests===null?null:Math.max(0,expectedTests-totalTests);
   const canRegister=groupsList.length>0&&(limit===null||targets.length<limit||targets.some(t=>groupsList.some(g=>!Number.isFinite(t.tests?.[g.key]))));
   const rows=targets.map(t=>{
     const completed=groupsList.filter(g=>Number.isFinite(t.tests?.[g.key]));
@@ -86,7 +85,7 @@ function display(messageData){
     const tests=completed.map(g=>{
       const value=t.tests[g.key];
       const effectDts=effects.filter(e=>g.effects.includes(e.index)).map(e=>e.dt).join('/');
-      return `<div class="mv-multi-test"><span>${esc(g.name)} • DT ${esc(effectDts)}</span><b>${esc(value)}</b> — concluído</div>`;
+      return combatMetric(g.name+' · DT '+effectDts,value,rollDetails(value,t.testRolls?.[g.key]));
     }).join('');
     const outcomes=allRolled?effects.map(e=>{
       const total=e.resistanceActive?t.tests?.[key(e.testName)]:0;
@@ -94,26 +93,26 @@ function display(messageData){
       const r=resultFor(e,total,e.total);
       const protection=t.protections?.[String(e.index)];
       const amount=protection?.blocked?"Indisponível":protection&&Number.isFinite(protection.final)?protection.final:r.amount;
-      const protectionText=protection?.blocked?' • Proteção não suportada':protection?.imune?' • Imune':protection?.vulneravel?' • Vulnerabilidade ×2':protection?.resistenciaFixa||protection?.resistenciaPercentual?' • Proteção aplicada':'';
-      const text=r.outcome==='metade'?'metade':r.outcome==='sem_efeito'?'anulado':'completo';
-      return `<div>${esc(e.name)}: <strong class="mv-multi-amount" data-mv-multi-amount data-mv-target="${esc(t.uuid)}" data-mv-effect="${esc(e.index)}" title="Clique direito para abrir a aplicação">${esc(amount)}</strong> ${esc(e.type==='cura'?'cura':'dano')} (${text}${esc(protectionText)})</div>`;
+      return `<div>${combatMetric(e.name,amount,rollDetails(amount,e.rollData,e.rollData?.formula??e.formula),
+        `data-mv-multi-amount data-mv-target="${esc(t.uuid)}" data-mv-effect="${esc(e.index)}"`)}
+        <button type="button" data-mv-manual-apply data-mv-multi-amount data-mv-target="${esc(t.uuid)}" data-mv-effect="${esc(e.index)}">Aplicar na ficha</button></div>`;
     }).join(''):'';
-    return `<div class="mv-multi-target" style="border-top:1px solid #907043;padding:9px 0"><strong>${esc(t.name)}</strong>${tests}${outcomes?`<div class="mv-multi-outcome">${outcomes}</div>`:''}</div>`;
+    return `<div class="mv-resistance-group"><strong class="mv-resistance-label">${esc(t.name)}</strong>${tests}${outcomes?`<div class="mv-multi-outcome">${outcomes}</div>`:''}</div>`;
   }).join('');
-  const testControls=groupsList.length?`<div class="mv-multi-shared"><small>Resistências registradas: ${totalTests}${expectedTests===null?'':`/${expectedTests}`} ${limit===null?'• Sem limite de alvos definido':`• Vagas para novos personagens: ${Math.max(0,limit-targets.length)}`}</small>${canRegister?`<button type="button" data-mv-multi-resist-shared ${!allRolled?'disabled':''} style="background:#98713a!important;color:#fff1ca!important;border:1px solid #d6ab60!important;opacity:1!important;font-weight:700!important">Rolar resistência</button>`:'<small>Limite atingido e todos os testes concluídos.</small>'}</div>`:'';
-  return `<section class="mv-chat-effect" data-mv-multi-card>
-    <div class="mv-chat-effect-header"><strong>${esc(messageData.itemName)}</strong><small>Multiverso RPG • ${limit===null?"Alvos livres":`${limit} alvo(s) máx.`}, ${effects.length} efeito(s)</small></div>
-    <div class="mv-chat-effect-body">${effects.map(e=>`<div class="mv-damage-parts"><strong>${esc(e.name)} — ${esc(e.type==='cura'?'Cura':'Dano')}: ${esc(e.formula)}</strong>${Number.isFinite(e.total)?` <b> = ${esc(e.total)}</b>`:''}
-      ${e.parts?.length?`<div class="mv-damage-part-list">${e.parts.map(part=>`<div class="mv-damage-part"><span>${esc(part.source)}: <b>${esc(part.formula)}</b>${part.damageType?` <em>(${esc(damageTypeLabel(part.damageType))})</em>`:''}</span><strong>${esc(part.total)}</strong></div>`).join('')}</div>`:`${e.damageType?`<small>Tipo: ${esc(damageTypeLabel(e.damageType))}</small>`:''}`}</div>`).join('')}
-    ${!allRolled?'<button type="button" data-mv-multi-damage style="background:#98713a!important;color:#fff1ca!important;border:1px solid #d6ab60!important;opacity:1!important;font-weight:700!important">Rolar Dano</button>':'<div data-mv-multi-rolls></div>'}
-    ${testControls}${rows}<small>Valores individuais calculados por resistência. A aplicação por clique direito ainda é manual nesta fase experimental.</small></div></section>`;
+  const prompts=canRegister?groupsList.map(g=>{
+    const dts=[...new Set(effects.filter(e=>g.effects.includes(e.index)).map(e=>e.dt))].join('/');
+    return `<div class="mv-resistance-prompt"><strong class="mv-resistance-label">${esc(g.name)}</strong><strong class="mv-resistance-dt">DT ${esc(dts)}</strong></div>`;
+  }).join(''):'';
+  const testControls=prompts?`<div class="mv-cast-resistance">${prompts}<div class="mv-resistance-actions">
+    <button type="button" data-mv-multi-resist-shared ${!allRolled?'disabled':''}>Realizar teste</button></div></div>`:'';
+  const damage=effects.filter(e=>Number.isFinite(e.total)).map(e=>combatMetric(e.name,e.total,rollDetails(e.total,e.rollData,e.rollData?.formula??e.formula))).join('');
+  const actions=!allRolled?'<button type="button" data-mv-multi-damage>Rolar Dano</button>':'';
+  return `<div data-mv-multi-card>${combatCard({name:messageData.itemName,attack:allRolled&&rows?'':damage,footer:actions+testControls+rows})}</div>`;
 }
 async function updateRendered(message,state,rolls=[]){
-  let html=display(state);
-  if(rolls.length){const markup=(await Promise.all(rolls.map(r=>r.render()))).join('');html=html.replace('<div data-mv-multi-rolls></div>',`<div class="mv-damage-roll-native">${markup}</div>`);}
-  else if(state.rolledHtml)html=html.replace('<div data-mv-multi-rolls></div>',`<div class="mv-damage-roll-native">${state.rolledHtml}</div>`);
-  await message.update({content:html,...(rolls.length?{rolls}:{}),[`flags.${NS}.multiTarget`]:state});
+  await message.update({content:display(state),...(rolls.length?{rolls}:{}),[`flags.${NS}.multiTarget`]:state});
 }
+
 export async function executeMultiTarget(item,source,allEffects){
   const problems=[];const picked=selectedExternalTokens(source);
   const optionalPlan=optionalCost(item,allEffects.length,source);
@@ -161,8 +160,8 @@ export async function executeMultiTarget(item,source,allEffects){
   const patch={};for(const c of confirmed.costs){const k=fluxById(source,c.resource)?.key;if(!k)throw Error('Custo inválido ou Fluxo Extra inativo.');patch[k]=(patch[k]??before[k])-c.amount;}
   if(Object.values(patch).some(v=>v<0||!Number.isFinite(v))){ui.notifications.warn('Recursos insuficientes.');return false;}
   const state={version:1,itemUuid:item.uuid,actorUuid:source.uuid,itemName:item.name,createdBy:game.user.id,
-    effects:effects.map(e=>({index:e.index,name:String(item.system.props?.[`mvEffectTitle${e.index}`]??'').trim()||`Efeito ${e.index}`,type:e.type,formula:e.diceFormula??String(e.value),resistanceActive:e.resistanceActive,testName:e.testName,dt:e.dt,success:e.success,failure:e.failure,damageType:String(e.chosenDamageType??item.system.props?.[`efeito${item.type}tipodano${e.index===1?'':e.index}`]??''),total:null})),
-    limit:capped.limit,targets:[],groups:groups(effects),rolledHtml:''};
+    effects:effects.map(e=>({index:e.index,name:String(item.system.props?.[`mvEffectTitle${e.index}`]??'').trim()||`Efeito ${e.index}`,type:e.type,formula:e.diceFormula??String(e.value),resistanceActive:e.resistanceActive,testName:e.testName,dt:e.dt,success:e.success,failure:e.failure,damageOrigin:itemDamageOrigin(item),damageType:String(e.chosenDamageType??item.system.props?.[`efeito${item.type}tipodano${e.index===1?'':e.index}`]??''),total:null})),
+    limit:capped.limit,targets:[],groups:groups(effects)};
   let usageTaken=null;
   try{
     usageTaken=await takeUsage(source,item);if(!usageTaken.ok)throw Error('Usos esgotados.');
@@ -198,9 +197,9 @@ async function rollDamage(message,button){
         e.parts=[{source:'Dano total',formula,damageType:e.damageType,total:Number(r.total)}];
       }
       if(e.parts.some(p=>!Number.isFinite(p.total)||p.total<0))throw Error('Parcela de dano inválida.');
-      rolls.push(r);e.total=Number(r.total);
+      rolls.push(r);e.total=Number(r.total);e.rollData={formula:r.formula,serialized:r.toJSON()};
     }
-    state.rolledHtml=(await Promise.all(rolls.map(r=>r.render()))).join('');await updateRendered(message,state,rolls);
+    await updateRendered(message,state,rolls);
   }catch(e){console.error('Multiverso | múltiplos alvos dano',e);ui.notifications.error(e.message);}finally{pending.delete(message.id);button.disabled=false;}
 }
 async function calculateTargetProtections(target,state){
@@ -212,30 +211,7 @@ async function calculateTargetProtections(target,state){
     const test=e.resistanceActive?target.tests?.[key(e.testName)]:0;
     if(e.resistanceActive&&!Number.isFinite(test))continue;
     const r=resultFor(e,test,e.total);
-    // Protect each DAMAGE TYPE independently, grouping equal types before
-    // halving/mitigation. Same-type bonuses retain pre-v0.1.77 exact totals.
-    const components=e.type==='dano'&&e.parts?.length?e.parts:[{total:e.total,damageType:e.damageType}];
-    const byType=new Map();
-    for(const part of components){
-      const type=String(part.damageType??e.damageType??'').toLowerCase();
-      const previous=byType.get(type)??0;
-      byType.set(type,previous+Number(part.total));
-    }
-    const partProtections=[...byType].map(([damageType,rolled])=>{
-      const affected=magnitude(rolled,r.outcome);
-      return resolveDamageProtection(actor,affected,damageType);
-    });
-    if(partProtections.length===1)target.protections[String(e.index)]=partProtections[0];
-    else target.protections[String(e.index)]={
-      original:partProtections.reduce((n,p)=>n+Number(p.original??0),0),
-      final:partProtections.reduce((n,p)=>n+Number(p.final??0),0),
-      blocked:partProtections.some(p=>p.blocked),
-      imune:partProtections.every(p=>p.imune),
-      vulneravel:partProtections.some(p=>p.vulneravel),
-      resistenciaFixa:partProtections.reduce((n,p)=>n+Number(p.resistenciaFixa??0),0),
-      resistenciaPercentual:partProtections.reduce((n,p)=>n+Number(p.resistenciaPercentual??0),0),
-      parts:partProtections
-    };
+    target.protections[String(e.index)]=resolveMultiTargetDamage(actor,e,r.outcome);
   }
 }
 async function rollResistance(message,button){
@@ -260,10 +236,13 @@ async function rollResistance(message,button){
     const current=message.getFlag(NS,'multiTarget');
     if(Number.isFinite(current?.targets?.find(t=>t.uuid===targetUuid)?.tests?.[testKey]))return;
     if(!current?.targets?.some(t=>t.uuid===targetUuid)&&Number.isInteger(current?.limit)&&current.targets.length>=current.limit)return ui.notifications.warn('Limite de alvos atingido.');
-    const result=await rollOriginalResistance(actor,group.name);
+    const result=await rollOriginalResistance(actor,group.name,null,{silent:true});
     if(!result)return;
     if(!game.user.isGM&&state.createdBy!==game.user.id){
-      await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`Resistência de ${esc(actor.name)} registrada para ${esc(state.itemName)}.`,flags:{[NS]:{multiReply:{cardId:message.id,targetUuid,testKey,total:Number(result.total),rolledMessageId:result.messageId}}}});
+      const whisper=[...new Set([game.user.id,state.createdBy,...game.users.filter(user=>user.isGM).map(user=>user.id)])];
+      await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper,rolls:[result.roll],
+        content:'<div data-mv-hidden-chat-plan>Resposta de resistência</div>',
+        flags:{[NS]:{multiReply:{cardId:message.id,targetUuid,testKey,total:Number(result.total)}}}});
       return;
     }
     const latest=message.getFlag(NS,'multiTarget');
@@ -272,6 +251,7 @@ async function rollResistance(message,button){
     if(!latestTarget){if(Number.isInteger(latest.limit)&&latest.targets.length>=latest.limit)return ui.notifications.warn('Limite de alvos atingido.');latestTarget={uuid:targetUuid,name:actor.name,tests:{}};latest.targets.push(latestTarget);}
     if(Number.isFinite(latestTarget.tests?.[testKey]))return;
     latestTarget.tests[testKey]=Number(result.total);
+    (latestTarget.testRolls??={})[testKey]={formula:result.roll.formula,serialized:result.roll.toJSON()};
     await calculateTargetProtections(latestTarget,latest);
     await updateRendered(message,latest);
   }catch(e){console.error('Multiverso | múltiplos alvos resistência',e);ui.notifications.error(e.message);}
@@ -285,17 +265,20 @@ async function acceptReply(message){
   let target=state.targets.find(t=>t.uuid===reply.targetUuid);if(Number.isFinite(target?.tests?.[reply.testKey])||!state.groups.some(g=>g.key===reply.testKey))return;
   if(!target&&Number.isInteger(state.limit)&&state.targets.length>=state.limit)return;
   const actor=await fromUuid(reply.targetUuid);
-  const originalRoll=game.messages.get(reply.rolledMessageId);
+  const originalRoll=reply.rolledMessageId?game.messages.get(reply.rolledMessageId):message;
   if(!actor||message.speaker?.actor!==actor.id||!actor.testUserPermission(message.author,'OWNER')||!Number.isFinite(reply.total))return;
   if(!originalRoll||originalRoll.author?.id!==message.author?.id||originalRoll.speaker?.actor!==actor.id||!originalRoll.rolls?.length||Number(originalRoll.rolls[0].total)!==Number(reply.total))return;
   if(reply.targetUuid===state.actorUuid)return;
   if(!target){target={uuid:actor.uuid,name:actor.name,tests:{}};state.targets.push(target);}
   target.tests[reply.testKey]=reply.total;
+  (target.testRolls??={})[reply.testKey]={formula:originalRoll.rolls[0].formula,serialized:originalRoll.rolls[0].toJSON()};
   await calculateTargetProtections(target,state);
   await updateRendered(card,state);
 }
 function bind(message,html){
-  const root=html instanceof HTMLElement?html:(html?.[0]??html);if(!root?.querySelectorAll||!message.getFlag(NS,'multiTarget'))return;
+  const root=html instanceof HTMLElement?html:(html?.[0]??html);if(!root?.querySelectorAll)return;
+  if(message.getFlag(NS,'multiReply')){root.hidden=true;return;}
+  if(!message.getFlag(NS,'multiTarget'))return;
   for(const panel of root.querySelectorAll('[data-mv-multi-card]')){
     const damage=panel.querySelector('[data-mv-multi-damage]');if(damage&&!damage.dataset.mvReady){damage.dataset.mvReady='yes';damage.addEventListener('click',()=>rollDamage(message,damage));}
     const shared=panel.querySelector('[data-mv-multi-resist-shared]');

@@ -2,7 +2,7 @@
 
 O endereço para instalar o sistema e consultar atualizações é
 [system.json da última Release](https://github.com/H0p1nh0/multiverso-rpg/releases/latest/download/system.json).
-Ele passa a funcionar após a publicação da primeira Release com esse arquivo.
+O campo `download` do manifesto aponta para o ZIP da mesma versão.
 
 ## Montar localmente
 
@@ -27,5 +27,6 @@ do script de empacotamento.
 3. Após aprovação para publicar a Release, vá a **Actions → Publicar sistema
    Foundry → Run workflow**, selecionando `main`. O fluxo roda os testes, gera
    os dois arquivos e publica a Release `v<version>` com os dois anexos.
+   Revise o README, o CHANGELOG e a lista de arquivos rastreados antes de publicar.
 4. No Setup do Foundry, abra **Game Systems → Install System** e cole o endereço
    do manifesto em **Manifest URL**.

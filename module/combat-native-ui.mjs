@@ -1,4 +1,5 @@
 import {conditionTestModifiers,consumeConditionTestModifiers} from './condition-mechanics.mjs';
+import {debilitatedDefensePenalty,isDebilitated,startBleedingAction} from './bleeding-condition.mjs';
 import {itemDefenseBonus} from './item-motor.mjs';
 import {passiveAttributeBonuses} from './passive-attributes.mjs';
 // Combate nativo com aparência e comandos do combate-mental.js / ficha-skills.js legados.
@@ -20,7 +21,7 @@ const combatActive=()=>game.combat?.started?game.combat:null;
 const minmax=(n,max)=>Math.max(0,Math.min(max,Number(n)||0));
 const strength=actor=>Number(actor?.system?.resistencianumero??0);
 const agility=actor=>Number(actor?.system?.agilidadenumero??0);
-const speed=actor=>Math.max(0,Number(actor?.system?.deslocamentonumero??9)||0);
+const speed=actor=>Math.max(0,Number(actor?.system?.deslocamentonumero??9)||0)/(isDebilitated(actor)?2:1);
 
 export function movementStatus(actor,combat=game.combat){
  const old=actor?.getFlag?.(NS,MOVEMENT);
@@ -71,57 +72,85 @@ export function npcDefenseSummary(actor){
  return {esquiva:one('esquiva','agilidadenumero','esquivabonus'),
          bloqueio:one('bloqueio','resistencianumero','bloqueiobonus')};
 }
-export async function rollDefense(actor,type,{attack=null}={}){
+export function defenseModifiers(actor,type,{preview=true}={}){
+ const penalty=debilitatedDefensePenalty(actor);
+ const conditions=conditionTestModifiers(actor,type==='esquiva'?'agilidadenumero':'resistencianumero').filter(entry=>!preview||entry.uses!=='once');
+ const numbers=conditions.filter(effect=>['bonus','penalidade'].includes(effect.mode));
+ const delta=numbers.reduce((sum,effect)=>sum+(effect.mode==='bonus'?1:-1)*Number(effect.formula),-penalty);
+ return {conditions,delta,sources:[...(penalty?['Debilitado']:[]),...numbers.map(effect=>effect.name)]};
+}
+export async function publishDefenseRoll(actor,type,roll,{succeeded,partial,id,label}={}){
+ const title=foundry.utils.escapeHTML(label??(type==='esquiva'?'Esquiva':'Bloqueio'));
+ const status=succeeded==null?'':succeeded?' · Sucesso':partial?' · Parcial':' · Falha';
+ const data={speaker:ChatMessage.getSpeaker({actor}),flavor:'<strong>'+title+status+'</strong>'};
+ if(!id)return roll.toMessage(data);
+ const known=game.messages.get(id);
+ if(known)return known;
+ return ChatMessage.create(await roll.toMessage({...data,_id:id,flags:{'multiverso-rpg':{automaticDefense:true}}},
+   {messageMode:'public',create:false}),{keepId:true});
+}
+export function triggerDefenseEquipment(actor,type,succeeded){
+ if(succeeded!==true)return;
+ for(const item of actor.items??[])if(item.type==='equipamento'&&item.system?.equipado)
+  Hooks.callAll('multiversoItemGatilho',item,type);
+}
+export async function rollDefense(actor,type,{attack=null,preview=false,available=null,decision=null,weaponDefense=false}={}){
  const combat=combatActive();
  // NPCs de apoio não possuem iniciativa, mas podem sofrer ataques e defender-se.
  if(!combat||(!belongsToCombat(actor,combat)&&actor?.type!=='npc'))throw Error('Entre no combate para usar Esquiva ou Bloqueio.');
  if(!actor.isOwner&&!game.user.isGM)throw Error('Sem permissão para defender esse personagem.');
  if(isActionBlocked(actor,'reacao'))throw Error('Uma condição ativa impede Reações.');
- if(reactionStatus(actor,combat).current<1)throw Error('Reações esgotadas até o início do próximo turno próprio.');
+ if((available??reactionStatus(actor,combat).current)<1)throw Error('Reações esgotadas até o início do próximo turno próprio.');
  const dodge=type==='esquiva';
  const title=dodge?'Esquiva':'Bloqueio';
  const npcDefense=actor.type==='npc'?npcDefenseSummary(actor)[type]:null;
  const base=npcDefense?npcDefense.base:(dodge?agility(actor):strength(actor));
  const bonus=npcDefense?npcDefense.bonus:(dodge?Number(actor.system?.esquivabonus??0):Number(actor.system?.bloqueiobonus??0))+itemDefenseBonus(actor,type);
- const choice=await askDialog(`${title}: ${actor.name}`,`<div class="mv-combat-prompt mv-combat-prompt--defense mv-combate-native-dialog">
+ const modifiers=defenseModifiers(actor,type,{preview:preview&&!weaponDefense});
+ const choice=decision??await askDialog(`${title}: ${actor.name}`,`<div class="mv-combat-prompt mv-combat-prompt--defense mv-combate-native-dialog">
    <header class="mv-prompt-head">
      <span class="mv-prompt-emblem" aria-hidden="true"><i class="fas ${dodge?'fa-person-running':'fa-shield-alt'}"></i></span>
      <div><span class="mv-prompt-kicker">MULTIVERSO RPG · REAÇÃO</span><h3>${title}</h3><p>${dodge?'Evite o ataque com seus reflexos.':'Resista ao ataque com sua defesa.'}</p></div>
    </header>
-   <div class="mv-prompt-stats"><div class="mv-prompt-stat"><small>${dodge?'AGILIDADE':'RESISTÊNCIA'}</small><strong>${esc(base)}</strong></div><div class="mv-prompt-stat"><small>BÔNUS DE ${title.toUpperCase()}</small><strong>${esc(bonus)}</strong></div><div class="mv-prompt-stat"><small>REAÇÕES ATUAIS</small><strong>${esc(reactionStatus(actor,combat).current)} / ${esc(reactionStatus(actor,combat).max)}</strong></div></div>
+   <div class="mv-prompt-stats"><div class="mv-prompt-stat"><small>${dodge?'AGILIDADE':'RESISTÊNCIA'}</small><strong>${esc(base)}</strong></div><div class="mv-prompt-stat"><small>BÔNUS DE ${title.toUpperCase()}</small><strong>${esc(bonus+modifiers.delta)}</strong>${modifiers.sources.length?'<small>'+esc(modifiers.sources.join(', '))+'</small>':''}</div><div class="mv-prompt-stat"><small>REAÇÕES ATUAIS</small><strong>${esc(available??reactionStatus(actor,combat).current)} / ${esc(reactionStatus(actor,combat).max)}</strong></div></div>
    <div class="mv-prompt-fields"><label><span>Ajuste do Mestre / efeito narrativo <small>Aceita número ou fórmula de dados</small></span><input name="bonus" type="text" value="0" placeholder="Ex.: +2 ou 1d4" /></label>
    <label><span>Tipo de rolagem</span><select name="modo"><option value="normal">Normal · 1d20</option><option value="vantagem">Vantagem · maior de 2d20</option><option value="desvantagem">Desvantagem · menor de 2d20</option></select></label></div>
-   <p class="mv-prompt-note"><i class="fas fa-shield-alt" aria-hidden="true"></i> A Reação será consumida somente depois da rolagem válida e será registrada no chat.</p>
+   <p class="mv-prompt-note"><i class="fas fa-shield-alt" aria-hidden="true"></i> ${preview?'A reação será debitada ao confirmar a sequência.':'A Reação será consumida somente depois da rolagem válida e será registrada no chat.'}</p>
   </div>`,`Rolar ${title}`,(get)=>({bonus:String(get('bonus')||'0').trim(),mode:get('modo')||'normal'}));
  if(!choice)return {ok:false,cancelled:true};
  if(!['normal','vantagem','desvantagem'].includes(choice.mode)||!/^[-+*/() d0-9khl.]+$/i.test(choice.bonus))throw Error('Ajuste inválido para o teste de defesa.');
- const conditionModes=conditionTestModifiers(actor,dodge?'agilidadenumero':'resistencianumero');
+ if((!preview||weaponDefense)&&!await startBleedingAction(actor))return {ok:false,incapacitated:true};
+ const conditionModes=modifiers.conditions;
  const advantages=choice.mode==='vantagem'||conditionModes.some(m=>m.mode==='vantagem');
  const disadvantages=choice.mode==='desvantagem'||conditionModes.some(m=>m.mode==='desvantagem');
  const actualMode=advantages&&disadvantages?'normal':advantages?'vantagem':disadvantages?'desvantagem':'normal';
- const roll=new Roll(`(${rollMode(actualMode)}) + (${base}) + (${bonus}) + (${choice.bonus})`);
+ const conditionBonus=modifiers.delta;
+ const roll=new Roll(`(${rollMode(actualMode)}) + (${base}) + (${bonus}) + (${choice.bonus})${conditionBonus?` + (${conditionBonus})`:''}`);
  await roll.evaluate();
  if(!Number.isFinite(Number(roll.total)))throw Error('A rolagem de defesa não retornou resultado válido.');
+ const total=Number(roll.total);
+ const {succeeded,partial}=nativeDefenseOutcome(type,total,attack);
+ if(preview)return {ok:true,total,succeeded,partial,roll:roll.toJSON(),
+  ...(weaponDefense?{consumableTests:conditionModes.filter(m=>m.uses==='once'&&m.effect)
+   .map(m=>({uuid:m.effect.uuid,index:m.index}))}:{})};
  const receipt=await spendReaction(actor,{combat});
  if(!receipt.ok)throw Error('A reação não está disponível.');
  try{
-  const total=Number(roll.total);
-  const against=Number.isFinite(Number(attack))&&attack!==null?Number(attack):null;
-  const succeeded=against===null?null:dodge?total>against:total>=against;
-  const partial=against!==null&&!succeeded&&against-total===1;
-  const outcome=succeeded?'SUCESSO':partial?'PARCIAL':'FALHA';
-  const guidance=succeeded?(dodge?'O ataque foi evitado.':'O dano foi negado pelo bloqueio.'):
-    partial?(dodge?'Esquiva parcial: receba metade do dano.':'Bloqueio parcial: aplique a redução correspondente.'):
-    (dodge?'A esquiva falhou: receba o dano normalmente.':'O bloqueio falhou: aplique a redução de bloqueio correspondente.');
-  if(succeeded===true){for(const item of actor.items??[]){if(item.type==='equipamento'&&item.system?.equipado)Hooks.callAll('multiversoItemGatilho',item,dodge?'esquiva':'bloqueio');}}
-  await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`<section class="mv-chat-effect mv-chat-automatic"><div class="mv-chat-effect-header"><strong>${title} — ${esc(actor.name)}</strong><small>Multiverso RPG • Defesa</small></div><div class="mv-chat-effect-body"><p>${dodge?'Agilidade':'Resistência'} ${esc(base)} • Bônus ${esc(bonus)} • ${esc(actualMode)} • Ajuste ${esc(choice.bonus)}</p>${against===null?'':`<p>Ataque recebido: <b>${against}</b> • Defesa: <b>${total}</b><br><strong>${outcome}</strong> — ${guidance}</p>`}<p>Reações restantes: ${receipt.current}/${receipt.max}</p></div></section>`});
+  await publishDefenseRoll(actor,type,roll,{succeeded,partial});
+  triggerDefenseEquipment(actor,type,succeeded);
   try{await consumeConditionTestModifiers(conditionModes);}catch(err){console.error('Multiverso | Falha ao consumir condição',err);ui.notifications.warn('A condição de uso único não pôde ser consumida.');}
  }catch(e){await refundReaction(actor,receipt,{combat});throw e;}
  // Defesa publicada com reação efetivamente consumida: evento de sucesso verificável.
  // Erro de atualização da flag não desfaz a reação já gasta/publicada.
- try{await actor.setFlag('multiverso-rpg','reactionSuccessEventV1',{nonce:foundry.utils.randomID(),combatId:combat.id,round:Number(combat.round)});}
+ try{await actor.setFlag('multiverso-rpg','reactionSuccessEventV1',{nonce:foundry.utils.randomID(),combatId:combat.id,round:Number(combat.round),
+  ...(dodge&&succeeded===true?{dodge:true}:{})});}
  catch(error){console.error('Multiverso | gatilho de defesa',error);ui.notifications.warn('A defesa foi registrada, mas o gatilho de recarga não pôde ser salvo.');}
  return {ok:true,total:Number(roll.total)};
+}
+export function nativeDefenseOutcome(type,total,attack){
+ const against=Number.isFinite(Number(attack))&&attack!==null?Number(attack):null;
+ const succeeded=against===null?null:type==='esquiva'?total>against:total>=against;
+ return {against,succeeded,partial:against!==null&&!succeeded&&against-total===1};
 }
 export async function editMovement(actor){
  const combat=combatActive();if(!combat||!belongsToCombat(actor,combat))throw Error('É necessário participar de um combate iniciado.');
@@ -136,9 +165,9 @@ export async function editMovement(actor){
  await storeMovement(actor,values.atual,values.max,combat,{manualOffset});
  return {ok:true};
 }
-function combatOrder(combat){
+export function combatOrder(combat){
  if(!combat)return [];
- return Array.from(combat.turns??combat.combatants??[]).filter(c=>(game.user.isGM||!c.hidden)&&Number.isFinite(Number(c.initiative)));
+ return Array.from(combat.turns??[]).filter(c=>game.user.isGM||!c.hidden);
 }
 export function combatUiContext(actor,combat=game.combat){
  const inCombat=Boolean(combat?.started&&belongsToCombat(actor,combat));
@@ -151,7 +180,8 @@ export function combatUiContext(actor,combat=game.combat){
   completa:inCombat&&actionStatus(actor,'completa',combat).ok?'OK':'Indisp.',
   acaoOff:inCombat&&state.acao===0,movimentoOff:inCombat&&!actionStatus(actor,'movimento',combat).ok,
   bonusOff:inCombat&&state.bonus===0,completaOff:!inCombat||!actionStatus(actor,'completa',combat).ok,
-  order:combatOrder(combat).map((c,i)=>({pos:i+1,id:c.id,name:c.getFlag?.(NS,'hiddenEnemyName')??c.actor?.name??c.name??'Combatente',img:c.token?.texture?.src??c.actor?.img??'icons/svg/mystery-man.svg',initiative:c.initiative,active:c.id===combat.combatant?.id})),
+  order:combatOrder(combat).map((c,i)=>({pos:i+1,id:c.id,name:c.getFlag?.(NS,'hiddenEnemyName')??c.actor?.name??c.name??'Combatente',img:c.token?.texture?.src??c.actor?.img??'icons/svg/mystery-man.svg',initiative:c.initiative??'—',active:combat.started&&c.id===combat.combatant?.id,
+    upcoming:combat.started&&combat.turns?.length>1&&c.id===combat.turns[(combat.turn+1)%combat.turns.length]?.id})),
   round:combat?.round??0
  };
 }
@@ -172,6 +202,8 @@ export function bindCombatUi(sheet,root){
    if(kind==='reacao')return void execute(async()=>{
     if(!combatActive())throw Error('Inicie o combate antes de consumir reações.');
     if(isActionBlocked(actor,'reacao'))throw Error('Uma condição ativa impede Reações.');
+    if(!reactionStatus(actor).ok)throw Error('Reações esgotadas ou personagem fora do encontro.');
+    if(!await startBleedingAction(actor))return;
     const r=await spendReaction(actor);if(!r.ok)throw Error('Reações esgotadas ou personagem fora do encontro.');
     ui.notifications.info(`${actor.name}: reação utilizada (${r.current}/${r.max}).`);
    });
@@ -255,14 +287,35 @@ async function consumeTokenDistance(token,previous,changedBy){
  if(distance>before.remaining+.001)ui.notifications.warn(`${actor.name} percorreu ${fmt(distance)} m, excedendo o deslocamento restante em ${fmt(distance-before.remaining)} m.`);
 }
 let combatQueue=Promise.resolve();
+const scheduledCombatSheets=new WeakMap();
+const combatSheetActors=new WeakMap();
+const refreshCombatSheets=(combat,extra=null)=>{
+ if(!combat)return;
+ const pending=scheduledCombatSheets.get(combat);
+ if(pending){if(extra)pending.add(extra);return;}
+ const actors=new Set(combatSheetActors.get(combat)??[]);
+ if(extra)actors.add(extra);
+ scheduledCombatSheets.set(combat,actors);
+ setTimeout(()=>{
+  scheduledCombatSheets.delete(combat);
+  const live=new Set([...combat.combatants??[]].map(member=>member.actor).filter(Boolean));
+  combatSheetActors.set(combat,live);
+  for(const actor of new Set([...actors,...live]))if(actor.sheet?.rendered)actor.sheet.render(false);
+ },0);
+};
 export function registerCombatNativeUi(){
+ for(const event of ['createCombatant','updateCombatant','deleteCombatant'])Hooks.on(event,member=>refreshCombatSheets(member.parent,member.actor));
+ Hooks.on('deleteCombat',combat=>refreshCombatSheets(combat));
  Hooks.on('combatStart',combat=>{
   if(game.user.isGM&&combat.combatant?.actor)combatQueue=combatQueue.then(()=>resetMovement(combat.combatant.actor,combat)).catch(console.error);
  });
  Hooks.on('updateCombat',(combat,changes)=>{
-  if(!Object.hasOwn(changes??{},'round')&&!Object.hasOwn(changes??{},'turn'))return;
+  if(!['round','turn'].some(key=>Object.hasOwn(changes??{},key))){
+   if(['active','scene','started'].some(key=>Object.hasOwn(changes??{},key)))refreshCombatSheets(combat);
+   return;
+  }
   if(game.user.isGM&&combat.started&&combat.combatant?.actor)combatQueue=combatQueue.then(()=>resetMovement(combat.combatant.actor,combat)).catch(console.error);
-  for(const c of combat.combatants??[])c.actor?.sheet?.render?.(false);
+  refreshCombatSheets(combat);
  });
  // Cards de ataque antigos já existentes no histórico do chat ainda poderão
  // acionar Esquiva/Bloqueio, mas a resolução e o consumo serão 100% nativos.
@@ -288,9 +341,10 @@ export function registerCombatNativeUi(){
   if(!('x' in (change??{}))&&!('y' in (change??{})))return;
   oldTokenPositions.set(locKey(doc),{x:Number(doc.x),y:Number(doc.y)});
  });
- Hooks.on('updateToken',(doc,change,_options,userId)=>{
+ Hooks.on('updateToken',(doc,change,options,userId)=>{
   if(!('x' in (change??{}))&&!('y' in (change??{})))return;
   const k=locKey(doc),old=oldTokenPositions.get(k);oldTokenPositions.delete(k);
+  if((options?.mvUniversalTeleport===true||options?.mvUniversalSpecialWalk===true)&&userId===game.users?.activeGM?.id)return;
   if(!old)return;
   const previous=tokenQueues.get(doc.actor?.uuid)??Promise.resolve();
   const run=previous.then(()=>consumeTokenDistance(doc,old,userId)).catch(error=>console.error('Multiverso | Deslocamento de token',error));

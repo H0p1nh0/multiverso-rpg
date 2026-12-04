@@ -61,7 +61,7 @@ export function usageConfig(item){
 }
 const sequences=actor=>({...legacyFlag(actor,SEQS)});
 function marker(actor,recharge){
- const combat=game.combat,seq=sequences(actor),scene=canvas?.scene?.id??game.scenes?.active?.id??'sem-cena';
+ const combat=game.combat,seq=sequences(actor),scene=globalThis.canvas?.scene?.id??game.scenes?.active?.id??'sem-cena';
  switch(recharge){
   case 'turno':return `turno:${combat?.id??'fora'}:${String(seq.turnoTick??'nao-iniciado')}`;
   case 'rodada':return `rodada:${combat?.id??'fora'}:${Number(combat?.round??0)}`;
@@ -76,13 +76,37 @@ export function usageStatus(actor,item){
  const config=usageConfig(item);
  if(config?.error)return {ok:false,error:config.error};
  if(!config)return {ok:true,limited:false};
- const key=`${item.type}:${item.id}`;
- const period=marker(actor,config.recharge);
+ return readUsage(actor,`${item.type}:${item.id}`,config,marker(actor,config.recharge));
+}
+function readUsage(actor,key,config,period){
  const map=legacyFlag(actor,FLAG);
  const stored=map[key]??{};
  const same=Number(stored.limite)===config.limit&&stored.recarga===config.recharge&&stored.marcador===period;
  const used=same?Math.max(0,Math.floor(Number(stored.usados??0))):0;
  return {ok:used<config.limit,limited:true,key,period,used,remaining:Math.max(0,config.limit-used),config};
+}
+export function universalUsage(actor,item,activation){
+ const config=activation.usage;
+ if(!config||!actor)return {ok:true,limited:false};
+ const combat=game.combat,member=combat?.combatant;
+ const ownTurn=config.recharge==='turno'&&combat?.started&&member?.actor?.uuid===actor.uuid;
+ const custom=config.recharge.startsWith('event:')?actor.getFlag?.(NS,'universalRechargeEvents')?.[config.recharge.slice(6)]?.at(-1):null;
+ const period=custom?`${config.recharge}:${custom}`:
+    ownTurn?`turno:${combat.id}:${combat.id}:${combat.round}:${combat.turn}:${member.id}`:marker(actor,config.recharge);
+ return readUsage(actor,`universal:${item.id}:${activation.id}`,config,period);
+}
+export function universalUsagePatch(status){
+ if(!status.limited)return {};
+ if(!status.ok)throw Error('Usos da ativação esgotados.');
+ return {[`flags.${NS}.${FLAG}.${status.key}`]:{
+  usados:status.used+1,limite:status.config.limit,recarga:status.config.recharge,marcador:status.period,atualizado:Date.now()
+ }};
+}
+export async function resetUniversalUsage(item,activation){
+ const actor=item.parent;
+ if(!actor?.isOwner||!game.user?.isGM||game.users?.activeGM?.id!==game.user.id||activation.usage?.recharge!=='manual') throw Error('A recarga manual exige mestre ativo.');
+ const state=universalUsage(actor,item,activation);
+ if(state.used)await actor.update({[`flags.${NS}.${FLAG}.${state.key}.usados`]:0});
 }
 export async function takeUsage(actor,item){
  const state=usageStatus(actor,item);
@@ -117,7 +141,7 @@ export async function manualRecharge(actor,item){
 }
 // Recarga especial apenas após evento VERIFICÁVEL. Nunca inferir derrota por PV 0.
 const verifiedEventLocks=new Set();
-export async function rechargeVerifiedEvent(actor,event,{eventId='',target=null}={}){
+export async function rechargeVerifiedEvent(actor,event,{eventId='',target=null,attack=undefined}={}){
  if(!game.user?.isGM)throw Error('Eventos especiais só podem ser registrados pelo mestre.');
  if(!Object.values(SPECIAL_RECHARGES).includes(event))throw Error('Evento de recarga especial inválido.');
  if(!actor?.setFlag||!eventId)throw Error('Evento especial precisa de identificador de confirmação.');
@@ -139,6 +163,7 @@ export async function rechargeVerifiedEvent(actor,event,{eventId='',target=null}
    await actor.setFlag(NS,FLAG,map);
    actor.sheet?.render?.(false);
   }
+  Hooks.callAll?.('multiversoVerifiedAbilityEvent',actor,{type:event,id:eventId,targetUuid:target?.uuid,...(attack?{attack}:{})});
   return restored;
  }finally{verifiedEventLocks.delete(signature);}
 }
@@ -163,6 +188,7 @@ export function registerUsageEvents(){
    const marker=changes?.flags?.[NS]?.reactionSuccessEventV1;
    if(!game.user?.isGM||!marker?.nonce||marker.combatId!==game.combat?.id)return;
    void rechargeVerifiedEvent(actor,'reacao_usada',{eventId:`reacao:${marker.nonce}`}).catch(error=>console.error('Multiverso | Recarga por reação',error));
+   if(marker.dodge===true)Hooks.callAll?.('multiversoVerifiedAbilityEvent',actor,{type:'esquiva',id:`esquiva:${marker.nonce}`});
  });
  Hooks.on('combatStart',combat=>{if(game.user?.isGM)turnQueue=turnQueue.then(()=>recordOwnTurn(combat)).catch(e=>console.error('Multiverso | recarga por turno',e));});
  Hooks.on('updateCombat',(combat,changes)=>{

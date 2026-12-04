@@ -138,12 +138,11 @@ async function performAutomatic(actor,trigger,oldStats=null){
    try{await actor.update({[`system.${entry.key}`]:next});}finally{internalUpdates.delete(actor);}
    const reason={damage_received:'PV reduzido',heal_received:'PV recuperado',damage_dealt:'Dano confirmado em alvo',turn_start:'Início do turno',turn_end:'Fim do turno',threshold_cross:'Limite atingido',attack_hit:'Ataque confirmado: acerto',attack_miss:'Ataque confirmado: erro',attack_critical:'Ataque confirmado: crítico',critical_received:'Crítico recebido',reaction_used:'Reação utilizada com sucesso'}[trigger]??'Evento automático';
    const label={pv_atual:'PV',pm_atual:'PM',sta_atual:'STA',san_atual:'SAN'}[entry.key]??entry.key;
-   const delta=next-actual;
    const escape=foundry.utils.escapeHTML;
    await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-chat-effect mv-chat-automatic" data-mv-auto-trigger>
      <div class="mv-chat-effect-header"><strong>${escape(entry.item.name)}</strong><small>Multiverso RPG • Habilidade passiva</small></div>
      <div class="mv-chat-effect-body"><div class="mv-auto-trigger-reason"><span class="mv-auto-trigger-dot" aria-hidden="true">✦</span><span>${escape(reason)}</span><span class="mv-auto-trigger-state">Ativado</span></div>
-      <div class="mv-auto-change"><div class="mv-auto-change-name">${escape(label)} <small>• ${escape(actor.name)}</small></div><div class="mv-auto-values"><span>${actual}</span><span class="mv-auto-arrow" aria-hidden="true">→</span><strong>${next}</strong></div><div class="mv-auto-delta">${delta>=0?'+':''}${delta} ${escape(label)}</div></div>
+      <div class="mv-auto-change"><div class="mv-auto-change-name">${escape(label)} <small>• ${escape(actor.name)}</small></div></div>
       <p class="mv-auto-status">Efeito aplicado automaticamente</p></div></section>`});
   }catch(err){console.error('Multiverso RPG | gatilho automático',err);ui.notifications.error(`Não foi possível aplicar ${entry.item.name} automaticamente.`);}
   finally{queued.delete(token);}

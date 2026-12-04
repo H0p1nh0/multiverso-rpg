@@ -1,7 +1,7 @@
 // Multiverso RPG | movimento de áreas persistentes pelo conjurador ou mestre.
 // A autoridade do template é do GM; clientes enviam somente um pedido validado.
 import {snapAreaCenter} from './area-targeting.mjs';
-import {approveAuraMovement,reconcilePersistentArea,protectAuraRelocation} from './persistent-areas.mjs';
+import {approveAuraMovement,reconcilePersistentArea,protectAuraRelocation,persistentAuraDocument,finishPersistentArea} from './persistent-areas.mjs';
 const NS='multiverso-rpg';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let choosing=false;
@@ -166,6 +166,26 @@ async function requestMove(template,point){
  await ChatMessage.create({content:'<p>Solicitação de movimentação de área.</p>',whisper:[gm.id],flags:{[NS]:{areaMoveRequest:payload}}});
  ui.notifications.info('Movimentação enviada para validação pelo mestre.');
 }
+async function applyEnd({sceneId,templateId,castId},user){
+ const template=game.scenes?.get(sceneId)?.templates?.get(templateId);
+ if(!template)return false;
+ const document=persistentAuraDocument(template);
+ const data=document.getFlag(NS,'persistentArea');
+ if(!data||data.castId!==castId||data.pendingSource)throw Error('A aura selecionada mudou ou ainda está sendo conjurada.');
+ const actor=await fromUuid(data.sourceUuid);
+ if(!user?.isGM&&!actor?.testUserPermission(user,'OWNER'))throw Error('Somente o conjurador ou o mestre podem encerrar esta aura.');
+ return finishPersistentArea(document);
+}
+export async function requestFinishAura(document,data){
+ const gm=firstGM();
+ if(!gm)throw Error('Um mestre conectado é necessário para encerrar a aura.');
+ const payload={kind:'end-area',sceneId:document.parent.id,templateId:document.id,castId:data.castId};
+ if(game.user.id===gm.id)return applyEnd(payload,game.user);
+ await ChatMessage.create({content:'<p>Solicitação de encerramento de aura.</p>',whisper:[gm.id],flags:{[NS]:{areaMoveRequest:payload}}});
+ ui.notifications.info('Encerramento solicitado ao mestre.');
+ return true;
+}
+
 async function chooseDestination(template){
  if(choosing)return;
  const data=template.getFlag(NS,'persistentArea');if(!data)return;
@@ -200,10 +220,11 @@ export function registerAreaMovement(){
  // userId escrito pelo próprio cliente em uma mensagem de socket.
  Hooks.on('createChatMessage',(message)=>{
   if(!game.user?.isGM || game.user.id!==firstGM()?.id)return;
-  const payload=message.getFlag(NS,'areaMoveRequest');if(payload?.kind!=='move-area')return;
+  const payload=message.getFlag(NS,'areaMoveRequest');if(!['move-area','end-area'].includes(payload?.kind))return;
   const requester=message.author ?? game.users?.get(message.user?.id ?? message.user);
   void (async()=>{
-   try{const result=await applyMove(payload,requester);ui.notifications.info(`Área movida ${result.meters.toFixed(2)} m.`);}catch(e){console.error('Multiverso | movimento negado',e);ui.notifications.error(e.message);}
+   try{if(payload.kind==='end-area'){await applyEnd(payload,requester);return;}
+    const result=await applyMove(payload,requester);ui.notifications.info(`Área movida ${result.meters.toFixed(2)} m.`);}catch(e){console.error('Multiverso | movimento negado',e);ui.notifications.error(e.message);}
    finally{try{await message.delete();}catch(_){}}
   })();
  });

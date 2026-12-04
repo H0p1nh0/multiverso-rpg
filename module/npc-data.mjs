@@ -26,9 +26,10 @@ export class NPCData extends PersonagemData {
   prepareDerivedData(){
     super.prepareDerivedData();
     const build=npcBuild(this);
-    for(const [key,value] of Object.entries(build.skillValues)) this[key]=value;
+    for(const [key,value] of Object.entries(build.skillValues)) this[key]=value+(Number(this[key]??0)-Number(this._source?.[key]??0));
     for(const key of ['pv','sta','pm','san']) {
-      this[`${key}_max`]=build.max[key];
+      const field=key+'_max';
+      this[field]=Math.max(0,build.max[key]+(Number(this[field]??0)-Number(this._source?.[field]??0)));
     }
   }
 }

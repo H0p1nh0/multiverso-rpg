@@ -1,6 +1,8 @@
 // v0.1.93 — Comandos da aba Combate: preserva a localização do combate-mental.js.
 // Nova Cena é ação EXPLÍCITA do GM, independente da troca de mapa.
 import {registerRecharge,rechargeVerifiedEvent} from './skill-uses.mjs';
+import {advanceNarrativeDurations} from './effect-tracking.mjs';
+import {conditionTestModifiers} from './condition-mechanics.mjs';
 import {triggerCombatEvent} from './advanced-motor.mjs';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const SIDEBAR_BUTTON_ID='mv-native-new-scene';
@@ -25,6 +27,7 @@ export async function registerNewScene({confirm=true}={}){
     });
     if(!yes)return {ok:false,reason:'cancel'};
   }
+  if(working.has('scene'))return {ok:false,reason:'busy'};
   working.add('scene');
   const affected=[],failed=[];
   try{
@@ -33,11 +36,26 @@ export async function registerNewScene({confirm=true}={}){
       try{await registerRecharge(actor,'cena');affected.push(actor);actor.sheet?.render?.(false);}
       catch(error){failed.push({actor:actor.name,error});console.error('Multiverso | Recarga de nova cena:',actor.name,error);}
     }
+    try{await advanceNarrativeDurations();}
+    catch(error){failed.push({actor:'Efeitos da cena',error});}
     Hooks.callAll?.('multiversoNovaCena',{atoresAtualizados:affected.length,falhas:failed.length,manual:true});
     if(failed.length)ui.notifications.warn(`Nova Cena: ${affected.length} fichas atualizadas, ${failed.length} falharam. Confira F12.`);
     else ui.notifications.info(`Nova Cena iniciada: recargas por cena atualizadas em ${affected.length} fichas.`);
     return {ok:failed.length===0,updated:affected.length,failed};
   }finally{working.delete('scene');}
+}
+export function initiativeProfile(actor,{bonus=0,mode='normal'}={}){
+  const modifiers=conditionTestModifiers(actor,'agilidadenumero').filter(effect=>effect.uses!=='once');
+  const automatic=modifiers.reduce((total,effect)=>total+(effect.mode==='bonus'?1:effect.mode==='penalidade'?-1:0)*Number(effect.formula??0),0);
+  const advantage=mode==='vantagem'||modifiers.some(effect=>effect.mode==='vantagem');
+  const disadvantage=mode==='desvantagem'||modifiers.some(effect=>effect.mode==='desvantagem');
+  const effective=advantage===disadvantage?'normal':advantage?'vantagem':'desvantagem';
+  return {formula:initiativeFormula(actor?.system?.agilidadenumero??0,automatic+bonus,effective),automatic,effective};
+}
+function initiativeCard(actor=null,details=[]){
+  return '<section class="mv-chat-effect mv-initiative-card"><div class="mv-chat-effect-header"><strong>Iniciativa</strong>'+
+    '<small>Multiverso RPG • Combate</small></div>'+(actor?'<div class="mv-chat-effect-body"><strong>'+esc(actor.name)+'</strong>'+
+    '<p>'+details.map(esc).join(' · ')+'</p></div>':'')+'</section>';
 }
 export async function rollCharacterInitiative(actor,{prompt=true,choice=null}={}){
   if(!actor?.isOwner&&!game.user?.isGM)throw new Error('Sem permissão para rolar iniciativa desse personagem.');
@@ -66,7 +84,7 @@ export async function rollCharacterInitiative(actor,{prompt=true,choice=null}={}
   }
   if(!selected)return {ok:false,cancelled:true};
   if(!['normal','vantagem','desvantagem'].includes(selected.mode))throw new Error('Tipo de rolagem inválido.');
-  const formula=initiativeFormula(agility,selected.bonus,selected.mode);
+  const {formula,automatic,effective}=initiativeProfile(actor,selected);
   // Um combatente já cadastrado pode ser rolado pelo jogador, sem adicionar todos os tokens.
   let combatant=Array.from(combat.combatants??[]).find(c=>c.actorId===actor.id);
   if(!combatant){
@@ -80,7 +98,9 @@ export async function rollCharacterInitiative(actor,{prompt=true,choice=null}={}
   if(!Number.isFinite(Number(roll.total)))throw new Error('A rolagem de iniciativa não gerou resultado válido.');
   await combat.setInitiative(combatant.id,Number(roll.total));
   // Publica o dado verdadeiro, incluindo vantagem/desvantagem, não só o número.
-  try{await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`Iniciativa — ${esc(actor.name)} · Agilidade ${agility} · ${selected.mode}`});}
+  try{await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:initiativeCard(actor,[
+    'Agilidade '+agility,effective,'Modificadores '+automatic,'Ajuste manual '+selected.bonus
+  ])});}
   catch(error){console.warn('Multiverso | iniciativa lançada, mas não publicada',error);ui.notifications.warn('Iniciativa registrada, mas a rolagem não apareceu no chat.');}
   return {ok:true,total:Number(roll.total),formula};
 }
@@ -96,7 +116,8 @@ export function readAttackOutcomeSelection(button,dialog){
    ??form?.querySelector?.(`[name="${name}"]`)?.value
    ??dialog?.element?.querySelector?.(`.mv-attack-result [name="${name}"]`)?.value
    ??'').trim();
- return {source:read('source'),target:read('target'),result:read('result')};
+ const mode=read('attackMode'),origin=read('attackOrigin');
+ return {source:read('source'),target:read('target'),result:read('result'),...(mode||origin?{attack:{mode,origin}}:{})};
 }
 export async function registerAttackOutcome({choice=null}={}){
  if(!game.user?.isGM)throw Error('Somente o mestre pode confirmar resultados de ataques.');
@@ -111,7 +132,7 @@ export async function registerAttackOutcome({choice=null}={}){
  let selected=choice;
  if(!selected){
   selected=await foundry.applications.api.DialogV2.wait({window:{title:'Resultado de ataque — Mestre'},content:
-   `<div class="mv-attack-result"><p>Confirme o resultado de um ataque já resolvido. Isso não rola dados nem aplica dano.</p><label>Atacante<select name="source">${opts}</select></label><label>Alvo<select name="target"><option value="">Nenhum / não informar</option>${opts}</select></label><label>Resultado<select name="result"><option value="hit">Acerto</option><option value="miss">Erro</option><option value="critical">Crítico</option></select></label></div>`,
+   `<div class="mv-attack-result"><p>Confirme o resultado de um ataque já resolvido. Isso não rola dados nem aplica dano.</p><label>Atacante<select name="source">${opts}</select></label><label>Alvo<select name="target"><option value="">Nenhum / não informar</option>${opts}</select></label><label>Resultado<select name="result"><option value="hit">Acerto</option><option value="miss">Erro</option><option value="critical">Crítico</option></select></label><label>Modo<select name="attackMode"><option value="">Sem perfil</option><option value="melee">Corpo a corpo</option><option value="ranged">À distância</option></select></label><label>Origem<select name="attackOrigin"><option value="">Sem perfil</option><option value="fisico">Física</option><option value="magico">Mágica</option></select></label></div>`,
    buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'confirm',label:'Confirmar resultado',default:true,callback:(_event,button,dialog)=>readAttackOutcomeSelection(button,dialog)}],rejectClose:false});
  }
  if(!selected)return {ok:false,cancelled:true};
@@ -125,10 +146,12 @@ export async function registerAttackOutcome({choice=null}={}){
  const confirmedMessage=await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor:source.actor}),content:
   `<section class="mv-chat-effect mv-chat-automatic"><div class="mv-chat-effect-header"><strong>Resultado de ataque confirmado</strong><small>Multiverso RPG • Mestre</small></div><div class="mv-chat-effect-body"><p><b>${esc(source.actor.name)}</b> → ${esc(target?.actor?.name??'sem alvo')}</p><p><strong>${selected.result==='hit'?'ACERTO':selected.result==='miss'?'ERRO':'CRÍTICO'}</strong></p><small>Gatilhos passivos serão executados. Nenhum dano ou ação foi presumido.</small></div></section>`});
  for(const event of events)await triggerCombatEvent(source.actor,event);
+ Hooks.callAll?.('multiversoVerifiedAbilityEvent',source.actor,{type:'ataque',id:`ataque:${confirmedMessage.id}`,targetUuid:target?.actor?.uuid,attack:selected.attack});
  const special=selected.result==='miss'?null:selected.result==='critical'?'ataque_critico':'ataque_acertado';
- if(special)await rechargeVerifiedEvent(source.actor,special,{eventId:`ataque:${confirmedMessage.id}:${special}`});
+ if(special)await rechargeVerifiedEvent(source.actor,special,{eventId:`ataque:${confirmedMessage.id}:${special}`,target:target?.actor,attack:selected.attack});
+ else Hooks.callAll?.('multiversoVerifiedAbilityEvent',source.actor,{type:'ataque_errado',id:`ataque:${confirmedMessage.id}:erro`,targetUuid:target?.actor?.uuid});
  // Crítico também é acerto: permite que Skills com recarga por acerto funcionem após crítico.
- if(selected.result==='critical')await rechargeVerifiedEvent(source.actor,'ataque_acertado',{eventId:`ataque:${confirmedMessage.id}:ataque_acertado`});
+ if(selected.result==='critical')await rechargeVerifiedEvent(source.actor,'ataque_acertado',{eventId:`ataque:${confirmedMessage.id}:ataque_acertado`,target:target?.actor,attack:selected.attack});
  if(selected.result==='critical'&&target?.actor)await triggerCombatEvent(target.actor,'critical_received');
  return {ok:true,events,sourceId:source.id,targetId:target?.id??null};
  }finally{working.delete('attack');}
@@ -231,6 +254,16 @@ export function registerCombatTools(){
   });
   // Fórmula padrão do rastreador, além do botão de rolagem na ficha.
   CONFIG.Combat.initiative.formula='1d20 + @system.agilidadenumero';
+  const Combatant=CONFIG.Combatant.documentClass;
+  CONFIG.Combatant.documentClass=class extends Combatant{
+    getInitiativeRoll(formula){return super.getInitiativeRoll(formula??(this.actor?initiativeProfile(this.actor).formula:null));}
+  };
+  const Combat=CONFIG.Combat.documentClass;
+  CONFIG.Combat.documentClass=class extends Combat{
+    rollInitiative(ids,options={}){
+      return super.rollInitiative(ids,{...options,messageOptions:{flavor:initiativeCard(),...options.messageOptions}});
+    }
+  };
   Hooks.on('renderCombatTracker',(_app,element)=>{
     const root=element?.[0]??element;
     addCombatSidebarButton(root);

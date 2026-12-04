@@ -19,6 +19,7 @@
         <button type="button" data-mv-trait-tab="efeitos" aria-selected="false">Efeitos</button>
       </nav>
       <section class="mv-trait-page" data-mv-trait-page="descricao">
+        <div data-mv-item-universal-summary></div>
         <label class="mv-trait-description">Descrição da característica<textarea name="system.descricao" rows="8" placeholder="Descreva a origem, as regras ou o funcionamento deste registro...">{{system.descricao}}</textarea></label>
         {{#if isTrait}}
           <label class="mv-trait-kind-label">Natureza do traço
@@ -52,6 +53,7 @@
           <button type="button" data-mv-open-item-motor><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Abrir Motor do Item</button>
         </div>
         <section data-mv-item-page="descricao" class="mv-item-equipment-page mv-im-description">
+          <div data-mv-item-universal-summary></div>
           <div class="mv-im-meta"><h3><i class="fa-solid fa-box-open"></i> Propriedades de Inventário</h3><div class="mv-im-grid">
             <label>Categoria<select name="system.categoria"><option value="arma">Armas</option><option value="protecao">Armaduras e proteções</option><option value="consumivel">Consumíveis</option><option value="geral">Itens gerais</option><option value="armazenamento">Armazenamento</option></select></label>
             <label>Raridade<input name="system.raridade" value="{{system.raridade}}"/></label>

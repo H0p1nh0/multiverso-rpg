@@ -1,3 +1,4 @@
+import {itemDamageOrigin} from './damage-profile.mjs';
 import {queueExternalResistance} from './external-resistance-chat.mjs';
 import {selectedExternalTokens} from './selected-targets.mjs';
 import {changeList,conditionFlags} from "./condition-mechanics.mjs";
@@ -14,7 +15,8 @@ import {advancedMode,predicateCheck,chainAllows,sustainCosts,parseSustain} from 
 import {resolveDamageProtection} from './damage-protection.mjs';
 import {manualDamageEntry,renderManualDamageRows,damageFlag} from './damage-cards.mjs';
 import {parseArea,parseDistance,worldRadius,tokensInsideArea,placeAreaPreview,confirmAreaTargets} from './area-targeting.mjs';
-import {shouldPersistArea,validatePersistentArea,persistentTemplateData,rollInitialAuraDamage} from './persistent-areas.mjs';
+import {shouldPersistArea,validatePersistentArea,persistentTemplateData,rollInitialAuraDamage,renderAuraResults} from './persistent-areas.mjs';
+import {combatRolls} from './compact-combat-card.mjs';
 import {planPriority} from './effect-priority.mjs';
 import {applyResourceOperation,isSpecialResourceOperation} from './special-math.mjs';
 const NS='multiverso-rpg';
@@ -205,7 +207,7 @@ export async function executeExternalAdvanced(item,source,allEffects,options={})
   for(const {actor} of recipients){
    const ownRecipient=mixed&&actor.uuid===source.uuid;
    const applicable=effects.filter(e=>ownRecipient?e.receiver==='proprio':e.receiver!=='proprio');
-   const steps=[],effective=new Map(),tests=new Map(),resources={},rolled=[],detail=[],manual=[];
+   const steps=[],effective=new Map(),tests=new Map(),resources={},rolled=[],resistanceRolls=[],detail=[],manual=[];
    // Custo e recuperação do mesmo PM/PV devem formar UM valor final.
    // No caso misto a ficha do conjurador paga o custo junto de seu próprio efeito,
    // dentro da mesma transação, em vez de receber dois updates conflitantes.
@@ -221,10 +223,12 @@ export async function executeExternalAdvanced(item,source,allEffects,options={})
      if(!tests.has(testKey)){
       if(options.resistanceTotals && Object.hasOwn(options.resistanceTotals,testKey)){
        tests.set(testKey,Number(options.resistanceTotals[testKey]));
+       if(options.resistanceRoll)resistanceRolls.push({label:e.testName+' · DT '+e.dt,roll:options.resistanceRoll});
       }else{
-      const result=await rollOriginalResistance(actor,e.testName);
+      const result=await rollOriginalResistance(actor,e.testName,null,{silent:true});
       if(!result)return false;
       tests.set(testKey,Number(result.total));
+      resistanceRolls.push({label:e.testName+' · DT '+e.dt,roll:result.roll});
       }
      }
      saveTotal=tests.get(testKey);
@@ -251,12 +255,12 @@ export async function executeExternalAdvanced(item,source,allEffects,options={})
       const damageType=String(e.chosenDamageType||setting(item,'tipodano',e.index));
       // Checagem preventiva serve apenas ao encadeamento; proteções são
       // RECALCULADAS na janela do botão direito, nunca abatidas aqui.
-      const protection=resolveDamageProtection(actor,value,damageType);
+      const protection=resolveDamageProtection(actor,value,damageType,{damageOrigin:itemDamageOrigin(item),legacyDamageOrigin:null});
       if(protection.blocked)return warn([`${actor.name}: proteção de dano especial ainda não é compatível com este efeito.`]);
       changed=Number(protection.final)>0&&Number(resources[resource.key]??actor.system[resource.key])>0;
       if(value>0){
        const match=e.diceFormula?rolled[rolled.length-1]:null;
-       const entry=manualDamageEntry({actor,effect:`${item.name} • Efeito ${e.index}`,amount:value,formula:e.diceFormula||`${e.value} (fixo)`,damageType,roll:match,source:item.name,index:e.index});
+       const entry=manualDamageEntry({actor,effect:`${item.name} • Efeito ${e.index}`,amount:value,formula:e.diceFormula||`${e.value} (fixo)`,damageType,damageOrigin:itemDamageOrigin(item),legacyTypeOnly:true,roll:match,source:item.name,index:e.index});
        manual.push(entry);sharedManual.set(e.index,entry);
       }
       detail.push(`${e.index}: dano ${value} pendente de aplicação manual`);
@@ -285,7 +289,7 @@ export async function executeExternalAdvanced(item,source,allEffects,options={})
     if(manualSource){manualSource.deferred=[...(manualSource.deferred??[]),clone];if(ownRecipient)manualSource.deferredTargetUuid=source.uuid;}
     if(e.cadence==='maintained')detail.push(`${e.index}: ${e.conditionName||e.type} mantido`);
    }
-   plans.push({actor,steps,resources,rolled,detail,manual});
+   plans.push({actor,steps,resources,rolled,resistanceRolls,detail,manual});
   }
   if(ownFirst)plans.sort((a,b)=>(a.actor.uuid===source.uuid?1:0)-(b.actor.uuid===source.uuid?1:0));
   // Fonte única para cobrança de sustentação: mesmo custo, mesmo turno, vários alvos.
@@ -384,25 +388,31 @@ export async function executeExternalAdvanced(item,source,allEffects,options={})
   const level=abilityProps[item.type==='tecnica'?'niveltecnica':'nivelskill'];
   const actionKey=String(abilityProps[`ativacaotempotipo${item.type}`]??'').toLowerCase();
   const actionLabel={completa:'Ação Completa',acao:'Ação Padrão',movimento:'Movimento',bonus:'Ação Bônus',reacao:'Reação',livre:'Ação Livre',passiva:'Passiva'}[actionKey]||'';
-  const initialCost=setting(item,'custo',1);
   const sustainLabel=sharedSustain?'Sustentação':'';
-  const meta=[level!==undefined&&String(level).trim()?`Nível ${esc(level)}`:'',actionLabel,initialCost,sustainLabel].filter(Boolean).map(escPart=>`<span>${escPart}</span>`).join(' <span aria-hidden="true">•</span> ');
+  const meta=[level!==undefined&&String(level).trim()?`Nível ${esc(level)}`:'',actionLabel,sustainLabel].filter(Boolean).map(escPart=>`<span>${escPart}</span>`).join(' <span aria-hidden="true">•</span> ');
   const affected=[...new Set(snapshots.map(s=>String(s.actor.name??'').trim()).filter(Boolean))];
   try{
+   const auraResults=persist&&createdTemplate?await rollInitialAuraDamage(createdTemplate,actors.map(x=>x.token)):[];
    const damageMarkup=damageEntries.length?await renderManualDamageRows(damageEntries):'';
+   const auraMarkup=await renderAuraResults(auraResults);
+   const castResults=plans.map(plan=>{
+    const rolls=plan.rolled.filter(roll=>!plan.manual.some(entry=>entry.roll===roll));
+    const conditions=plan.steps.filter(({effect,deferUntilManual})=>effect.conditionName&&!deferUntilManual).map(({effect})=>effect.conditionName);
+    if(!rolls.length&&!conditions.length&&!plan.resistanceRolls.length)return '';
+    return `<div><strong>${esc(plan.actor.name)}</strong><div data-mv-no-apply>${combatRolls(plan.resistanceRolls)}</div>
+     <div data-mv-aura-heal-auto="true">${combatRolls(rolls.map(roll=>({roll})))}</div>${conditions.length?`<small>${conditions.map(esc).join(', ')}</small>`:''}</div>`;
+   }).join('');
    const affectedHtml=affected.length?affected.map(esc).join(', '):'Nenhum alvo na área no momento da conjuração';
-   const content=`<section class="mv-chat-effect mv-chat-automatic mv-cast-story"><div class="mv-chat-effect-header"><strong>${esc(item.name)}</strong><small>${esc(source.name)}${level!==undefined&&String(level).trim()?` • Habilidade de Nível ${esc(level)}`:''}</small></div><div class="mv-chat-effect-body">${description?`<p class="mv-cast-story-description">${esc(description)}</p>`:''}<div class="mv-cast-story-targets"><strong>✦ Afetados</strong><div>${affectedHtml}</div></div>${meta?`<small class="mv-cast-story-meta">${meta}</small>`:''}${damageMarkup}</div></section>`;
-   const chatData={content,rolls:snapshots.flatMap(s=>s.rolled),flags:{[NS]:damageFlag(damageEntries)}};
+   const content=`<section class="mv-chat-effect mv-chat-automatic mv-cast-story"><div class="mv-chat-effect-header"><strong>${esc(item.name)}</strong><small>${esc(source.name)}${level!==undefined&&String(level).trim()?` • Habilidade de Nível ${esc(level)}`:''}</small></div><div class="mv-chat-effect-body">${description?`<p class="mv-cast-story-description">${esc(description)}</p>`:''}<div class="mv-cast-story-targets"><strong>✦ Afetados</strong><div>${affectedHtml}</div></div>${meta?`<small class="mv-cast-story-meta">${meta}</small>`:''}${castResults}${damageMarkup}${auraMarkup}</div></section>`;
+   const chatData={content,rolls:[...plans.flatMap(plan=>plan.resistanceRolls.map(result=>result.roll)),
+    ...snapshots.flatMap(s=>s.rolled),...auraResults.flatMap(result=>result.rolls)],
+    flags:{[NS]:damageFlag([...damageEntries,...auraResults.flatMap(result=>result.manual)])}};
    if(options.reuseMessage)await options.reuseMessage.update(chatData);
    else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor:source}),...chatData});
   }catch(err){console.error('Multiverso | publicação do card de habilidade',err);ui.notifications.warn('Efeitos registrados, mas o card não pôde ser publicado. Confira antes de continuar.');}
   // Rolar dano para quem já está na área NO MOMENTO da conjuração.
   // O processamento por turno da aura só voltará a atingir cada pessoa quando
   // chegar o próprio turno; nenhum PV é alterado antes do botão direito.
-  if(persist&&createdTemplate&&areaEffects.some(e=>e.type==='dano'||e.cadence==='periodic')){
-   try{await rollInitialAuraDamage(createdTemplate,actors.map(x=>x.token));}
-   catch(err){console.error('Multiverso | dano inicial da aura',err);ui.notifications.error('A aura foi criada, mas o dano inicial não pôde ser publicado corretamente. Confira o chat.');}
-  }
   return true;
  }finally{busy.delete(source.uuid);}
 }

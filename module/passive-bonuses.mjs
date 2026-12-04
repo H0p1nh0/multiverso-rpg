@@ -1,4 +1,6 @@
 import {isItemEffectSource,itemSourceActive} from './item-effect-links.mjs';
+import {activeUniversalTestSteps} from './passive-attributes.mjs';
+import {resolveTestKey} from './pericia-fields.mjs';
 import {predicateCheck,validateAdvanced} from './advanced-motor.mjs';
 // v0.1.77 — Passive Skills/Techniques. Source rules inspected in
 // motor-efeitos.js: efeitoCombinaComFiltrosAplicacao, coletarBonusDanoPassivo,
@@ -213,6 +215,10 @@ export function passiveTests(actor,testName){
   }
   const rollType=testMode==='somar'?'bonus':testMode==='subtrair'?'penalidade':testMode;
   if(!['bonus','penalidade','vantagem','desvantagem'].includes(rollType)){errors.push(`Passivo de perícia ${e.item.name}: operação inválida.`);continue;}
+  if(e.definition!=='escolhido'&&['bonus','penalidade'].includes(rollType)&&/^[+-]?\d+(?:\.\d+)?$/.test(formula)){
+   const delta=rollType==='penalidade'?-Math.abs(Number(formula)):Number(formula);
+   if(activeUniversalTestSteps(actor,e.item,resolveTestKey(testName)).some(step=>step.value===delta))continue;
+  }
   const originId=isItemEffectSource(e.item)?e.item.getFlag('multiverso-rpg','originItemId'):null;
   const origin=originId?actor.items.get(originId):null;
   const row={tipo:rollType,formula,item:origin?.name??e.item.name,definicao:e.definition,sourceId:e.item.id,originItemId:originId};

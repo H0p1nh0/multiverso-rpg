@@ -1,10 +1,11 @@
 // Multiverso v0.2.41 — Motor de Itens: campos contextuais e estética preto/dourado.
 import {itemMotorConfig,saveItemMotor,ITEM_ACTIONS,ITEM_RESOURCES,ITEM_DAMAGE_TYPES,ITEM_FORMULA_FIELDS,rechargeItemMotor} from './item-motor.mjs';
 import {itemAbilitySummary,itemAbilityDetails,openItemAbilityManager} from './item-ability-manager.mjs';
+import {attackDeliveries} from './attack-reaction-config.mjs';
 const esc=v=>foundry.utils.escapeHTML(String(v??''));
 const option=(rows,value)=>rows.map(([id,name])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(name)}</option>`).join('');
 const protectionKinds=[['resistencia','Resistência'],['bloqueio','Bloqueio'],['esquiva','Esquiva'],['imunidade','Imunidade'],['vulnerabilidade','Vulnerabilidade']];
-const damageTypes=[['todos','Todos os danos'],...ITEM_DAMAGE_TYPES];
+const damageTypes=[['todos','Todos os danos'],...ITEM_DAMAGE_TYPES.filter(([type])=>['fisico','fogo','frio','eletrico','quimico','psiquico','sagrado','sombrio','verdadeiro','outro'].includes(type))];
 const rechargeKinds=[['manual','Manual'],['curto','Descanso curto'],['intensivo','Descanso intensivo'],['novo_dia','Novo dia'],['tempo','Após tempo decorrido'],['evento','Evento personalizado']];
 function pForm(data,i){
  const type=data.type||'resistencia';
@@ -42,6 +43,9 @@ export function mountItemMotor(sheet,root){
   <label class="mv-im-toggle"><input type="checkbox" data-im="enableAttack" ${cfg.enableAttack?'checked':''}/> Permitir ataques com este item</label>
   <div data-im-conditional="enableAttack" class="mv-im-subsection" ${cfg.enableAttack?'':'hidden'}>
   <div class="mv-im-grid"><label>Rolagem de ataque<input data-im="attackFormula" value="${esc(cfg.attackFormula)}" placeholder="d20 + força"/></label>
+  <label>Modo de ataque<select data-im="attackMode">${option([['','Sem perfil'],['melee','Corpo a corpo'],['ranged','À distância']],cfg.attackMode)}</select></label>
+  <label>Entrega do ataque<select data-im="attackDelivery">${option([['','Não especificada'],...Object.entries(attackDeliveries)],cfg.attackDelivery)}</select></label>
+  <label>Alcance da arma (m)<input type="number" min="0.1" step="0.1" data-im="attackReach" value="${esc(cfg.attackReach??'')}"/></label>
   <label>Rolagem de dano<input data-im="damageFormula" value="${esc(cfg.damageFormula)}" placeholder="2d6 + força"/></label>
   <label>Tipo de dano<select data-im="damageType">${option(ITEM_DAMAGE_TYPES,cfg.damageType)}</select></label>
   <label>Crítico<input data-im="critical" value="${esc(cfg.critical)}" placeholder="15, 20, 1x10, 2x17, 4x5"/></label>
@@ -153,7 +157,7 @@ export function mountItemMotor(sheet,root){
    return {action:read('action'),magical:read('magical'),requiresEquip:read('requiresEquip'),syncRequired:read('syncRequired'),synced:read('synced'),consume:read('consume'),
       kind:read('enableAttack')?'ataque':read('enableRecovery')?'recuperacao':latestLinks.castSources.length?'conjurar':'nenhum',
       enableAttack:read('enableAttack'),enableRecovery:read('enableRecovery'),enableCast:latestLinks.castSources.length>0,
-      attackFormula:read('attackFormula'),damageFormula:read('damageFormula'),guaranteedEnabled:read('guaranteedEnabled'),guaranteedBase:read('guaranteedBase'),guaranteedInterval:Number(read('guaranteedInterval')),guaranteedBonus:read('guaranteedBonus'),damageType:read('damageType'),customDamageType:read('customDamageType'),critical:read('critical'),
+      attackMode:read('attackMode'),attackDelivery:read('attackDelivery'),attackReach:Number(read('attackReach'))||null,attackFormula:read('attackFormula'),damageFormula:read('damageFormula'),guaranteedEnabled:read('guaranteedEnabled'),guaranteedBase:read('guaranteedBase'),guaranteedInterval:Number(read('guaranteedInterval')),guaranteedBonus:read('guaranteedBonus'),damageType:read('damageType'),customDamageType:read('customDamageType'),critical:read('critical'),
       healResource:read('healResource'),healFormula:read('healFormula'),chargesEnabled:read('chargesEnabled'),chargesCurrent:Number(read('chargesCurrent')),chargesMax:Number(read('chargesMax')),chargeCost:Number(read('chargeCost')),
       rechargeMode:read('rechargeMode'),rechargeAmount:read('rechargeAmount'),rechargeMinutes:Number(read('rechargeMinutes')),rechargeEvent:read('rechargeEvent'),
       grantSources:latestLinks.grantSources,castSources:latestLinks.castSources,grantSource:'',castSource:'',protections:protections.map(p=>({...p}))};

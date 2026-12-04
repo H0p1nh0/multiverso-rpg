@@ -1,8 +1,11 @@
 import { original } from "./skill-editor-definition.mjs";
+import {mountUniversalEditor} from './universal-editor.mjs';
+import {universalAbilityOf,universalActions,universalResources} from './universal-effects.mjs';
 import {conditionalIntro,bindAdaptiveEditor,refreshAdaptiveEditor} from "./skill-editor-ui.mjs";
 import {availablePericias,resolvePericiaKey} from "./pericia-fields.mjs";
-import {availableFluxes} from './extra-flux.mjs';
+import {availableFluxes,parseFluxExpression} from './extra-flux.mjs';
 import {specialRechargeKind} from './skill-uses.mjs';
+import {renderActivationSummary,universalActivationSummary} from './universal-summary.mjs';
 import {openAbilityDiagnostic} from './ability-diagnostics.mjs';
 // Editor native to Foundry VTT 14; retains the original CSB property names.
 // Effect execution deliberately remains disabled during migration.
@@ -147,11 +150,52 @@ function costSelector(item,index) {
 function effectHasValues(item, index) {
   return original.BASE_FIELDS.some(([id]) => String(storedValue(item,id,index)).trim() !== "");
 }
+const emptyLegacy=(value)=>value==null||value===false||['','—','-'].includes(String(value?.value??value).trim());
+const legacyDefaults={tipo:['nenhum'],valor:['0'],receptor:['proprio'],definicao:['fixo'],afetado:['pv'],operacao:['somar'],escala:['fixo'],origemescala:['personagem'],
+ tipodano:['fisico'],tipodanomodo:['fixo'],atividade:['acao','livre','passiva'],alcance:['proprio','0'],duracao:['0','instantaneo','instantânea'],
+ resistenciaativa:['nao'],resistenciafalha:['completo'],resistenciasucesso:['sem_efeito'],acumulo:['acumula'],filtroaplicacao:['nao'],
+ filtrotipodano:['qualquer'],escolharepetir:['nao'],custo:['0','0 pm','0 sta'],usos:['0'],recarga:['nunca']};
+
+function meaningfulLegacySlot(item,index,{ignoreNpcSeed=false}={}){
+  const props=item.system?.props??{};
+  const condition=readConditionMap(item)[conditionSlot(item,index)];
+  if((Array.isArray(condition)?condition:condition?.efeitos)?.length||String(condition?.descricao??'').trim()||String(condition?.nome??'').trim())return true;
+  if(original.BASE_FIELDS.some(([id])=>{
+    if(ignoreNpcSeed&&index===1&&['atividade','custo'].includes(id))return false;
+    const value=storedValue(item,id,index);
+    if(emptyLegacy(value))return false;
+    return !legacyDefaults[id]?.includes(String(value?.value??value).trim().toLowerCase());
+  }))return true;
+  const keys=[titleKey(index),replaceKey(index),passiveIdsKey(index),costIdsKey(index),'mvAlternativeGroup'+index,
+    ...ADVANCED_KEYS.map(key=>advancedKey(key,index))];
+  return keys.some(key=>!emptyLegacy(props[key])&&!['0','nenhum','nao'].includes(String(props[key]).trim()))||
+    props[optionalKey(index)]==='sim'||props['mvShowUseButton'+index]==='sim'||
+    props[cadenceKey(index)]&&props[cadenceKey(index)]!=='once';
+}
+
+export function hasRelevantLegacyEffects(item,{npcSeed=Boolean(blankNpcActivation(item))}={}){
+  return Array.from({length:MAX},(_,i)=>i+1).some(index=>meaningfulLegacySlot(item,index,{ignoreNpcSeed:npcSeed}));
+}
+
 function countEffects(item) {
-  const current = Array.from({length:MAX},(_,i)=>i+1).filter(i=>effectHasValues(item,i));
+  const current = Array.from({length:MAX},(_,i)=>i+1).filter(i=>effectHasValues(item,i)||meaningfulLegacySlot(item,i));
   const legacyCount = current.length ? Math.max(...current) : 0;
   const stored = Number(item.system.props?.[COUNT_KEY]);
   return Math.max(legacyCount, Number.isInteger(stored) && stored>=0 ? Math.min(stored,MAX) : 0);
+}
+
+function blankNpcActivation(item) {
+  if(!item.getFlag?.('multiverso-rpg','npcCombatAbilityV1')&&!item.getFlag?.('multiverso-rpg','npcSupportEffectV1'))return null;
+  const props=item.system.props??{};
+  const actionKey=canonical(item,'atividade',1),costKey=canonical(item,'custo',1);
+  const allowed=new Set([COUNT_KEY,actionKey,costKey,`descricao${item.type}`]);
+  if(countEffects(item)>1||Object.entries(props).some(([key,value])=>!allowed.has(key)&&value!==''&&value!=null))return null;
+  const action=props[actionKey]||'livre';
+  const cost=String(props[costKey]??'').trim();
+  const parsed=cost?parseFluxExpression(cost,item.parent,{defaultName:item.type==='tecnica'?'STA':'PM'}):[];
+  if(!Object.hasOwn(universalActions,action)||!parsed||
+     parsed.some(entry=>!Object.hasOwn(universalResources,entry.resource))||action==='passiva'&&parsed.length)return null;
+  return {action,costs:parsed.map(({resource,amount})=>({resource,value:amount}))};
 }
 function makeField(item, [id,label,kind,options], index) {
   const manual=item.getFlag?.('multiverso-rpg','manualEffectSourceV1')===true;
@@ -270,6 +314,8 @@ function summary(item,index) {
     </article>`;
 }
 function skillQuickSummary(item, levelValue) {
+  const activations=universalActivationSummary(item);
+  if(activations)return renderActivationSummary(activations);
   // Resumo de leitura: valores existentes na ficha, sem gravar campos ou alterar efeitos.
   const props=item.system.props??{};
   const first=(id)=>{for(let i=1;i<=countEffects(item);i++){const v=friendly(item,id,i);if(v)return v;}return '';};
@@ -661,6 +707,8 @@ export function mountMultiversoSkillEditor(root,item,{effectsOnly=false}={}) {
   const host=root.querySelector('[data-mv-skill-editor]');
   if(!host)return;
   host.innerHTML=markup(item,effectsOnly);
+  const configuredUniversal = Boolean(universalAbilityOf(item));
+  const linkedSource=item.getFlag?.('multiverso-rpg','itemEffectSourceV1')||item.getFlag?.('multiverso-rpg','traitEffectSourceV1');
   // Traços passivos e efeitos vinculados a itens também podem ser inspecionados.
   if(!host.querySelector('[data-mv-execute-test]')){
     const toolbar=host.querySelector('.mv-original-effect-toolbar');
@@ -680,6 +728,28 @@ export function mountMultiversoSkillEditor(root,item,{effectsOnly=false}={}) {
     finally{if(button.isConnected)button.disabled=false;}
   });
   const refresh=()=>{if(host.isConnected)mountMultiversoSkillEditor(root,item,{effectsOnly});};
+  const npcDefaults=blankNpcActivation(item);
+  const hasLegacy=hasRelevantLegacyEffects(item,{npcSeed:!!npcDefaults});
+  if(configuredUniversal||((!effectsOnly||linkedSource)&&!hasLegacy)){
+    const page=host.querySelector('[data-mv-original-page="efeitos"]');
+    const legacyToolbar=page.querySelector('.mv-original-effect-toolbar');
+    const legacyList=page.querySelector('.mv-effect-summary-list');
+    page.querySelector('.mv-original-status')?.remove();
+    host.querySelector('.mv-original-editor > .mv-original-status')?.remove();
+    legacyToolbar.remove();
+    legacyList.remove();
+    mountUniversalEditor(page,item,{
+      canSave:()=>Boolean(universalAbilityOf(item))||!hasRelevantLegacyEffects(item),
+      initialSettings:()=>blankNpcActivation(item)??undefined,onSaved:refresh
+    });
+    if(hasLegacy){
+      const legacy=document.createElement('details');
+      legacy.className='mv-universal-list-tools';
+      legacy.innerHTML='<summary>Cadastro legado</summary><p class="mv-original-status">Dados legados preservados para consulta e edição. O uso desta habilidade segue o cadastro universal.</p>';
+      legacy.append(legacyToolbar,legacyList);
+      page.append(legacy);
+    }
+  }
   const lastTab=effectsOnly?'efeitos':(activeTabByItem.get(item.uuid)??'descricao');
   host.querySelectorAll('[data-mv-original-tab]').forEach(b=>b.classList.toggle('is-active',b.dataset.mvOriginalTab===lastTab));
   host.querySelectorAll('[data-mv-original-page]').forEach(page=>page.hidden=page.dataset.mvOriginalPage!==lastTab);

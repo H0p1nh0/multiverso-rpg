@@ -2,6 +2,9 @@
 // Somente lê os registros aprovados; nunca chama o executor, atualiza documentos,
 // gasta ações/recursos ou publica resultados no chat.
 import {original} from './skill-editor-definition.mjs';
+import {sourceForItem} from './item-effect-links.mjs';
+import {openUniversalDiagnostic} from './universal-editor.mjs';
+import {universalAbilityOf} from './universal-effects.mjs';
 import {diagnose,primaryCost,optionalCost} from './native-effects.mjs';
 import {canUseExternalCard,allowedExternalCardErrors} from './external-card-apply.mjs';
 import {allowedExternalAdvancedErrors} from './external-advanced.mjs';
@@ -265,6 +268,8 @@ async function simulateRolls(report){
     classes:['mv-diagnostic-dialog'],content,buttons:[{action:'close',label:'Fechar',default:true}],rejectClose:false});
 }
 export async function openAbilityDiagnostic(item,{originItem=null}={}){
+  const source=universalAbilityOf(item)?item:sourceFor(item)??sourceForItem(item);
+  if (universalAbilityOf(source)) return openUniversalDiagnostic(source);
   const report=buildAbilityReport(item,{originItem});
   const result=await foundry.applications.api.DialogV2.wait({
     classes:['mv-diagnostic-dialog'],

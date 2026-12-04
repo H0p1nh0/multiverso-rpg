@@ -1,6 +1,8 @@
+import {itemDamageOrigin} from './damage-profile.mjs';
 import {processExternalSustains} from './external-advanced.mjs';
 import {parseSustain,sustainCosts,advancedMode,performTurnStartAutomatic} from './advanced-motor.mjs';
 import {endMaintainedEffect} from './maintained-attributes.mjs';
+import {acquireUniversalAuthority,releaseUniversalAuthority,verifyUniversalServerAuthority} from './universal-authority.mjs';
 import {renderTurnEventCard} from './turn-event-card.mjs';
 import {manualDamageEntry,renderManualDamageRows,damageFlag} from './damage-cards.mjs';
 import {fluxByName,fluxById} from './extra-flux.mjs';
@@ -11,7 +13,7 @@ export const readTracked=actor=>Array.isArray(actor.getFlag(NS,'trackedDurations
 const RES_KEYS={pv:'pv_atual',pm:'pm_atual',sta:'sta_atual',san:'san_atual'};
 const MAX_KEYS={pv_atual:'pv_max',pm_atual:'pm_max',sta_atual:'sta_max',san_atual:'san_max'};
 function entryNameForTest(item,index){return String(item.system?.props?.[`mvEffectTitle${index}`]??'').trim()||item.name;}
-export function planTrackedEntries({actor,item,effects,combat=game.combat,externalSustainOwner=null}){
+export function planTrackedEntries({actor,item,effects,combat=game.combat,externalSustainOwner=null,narrativeDuration=false}){
   const result=[];
   for(const e of effects){
     if(!['turns','rounds','scene','sustained'].includes(e.duration?.kind))continue;
@@ -19,14 +21,14 @@ export function planTrackedEntries({actor,item,effects,combat=game.combat,extern
     if(!Number.isInteger(amount)||amount<1)throw new Error(`Duração inválida no efeito ${e.index}.`);
     const member=combat?.combatants?.find(c=>c.actor?.id===actor.id);
     const outside=!combat?.started||e.duration.kind==='scene';
-    const scene=canvas?.scene;
-    if(outside && !scene?.id)throw new Error('Ative uma cena antes de usar efeitos com duração fora de combate.');
+    const scene=globalThis.canvas?.scene;
+    if(outside && !scene?.id&&!narrativeDuration)throw new Error('Ative uma cena antes de usar efeitos com duração fora de combate.');
     if(!outside && !member)throw new Error('O personagem precisa participar do combate iniciado.');
     const periodic=e.cadence==='periodic';
-    if(outside && periodic)throw new Error('Efeitos periódicos fora de combate ainda exigem uma regra de repetição por cena. Nenhum efeito será executado.');
+    if(outside && periodic&&!narrativeDuration)throw new Error('Efeitos periódicos fora de combate ainda exigem uma regra de repetição por cena. Nenhum efeito será executado.');
     const maintained=e.cadence==='maintained';
     const externalMaintainedOwner=maintained?externalSustainOwner:null;
-    const sustaining=advancedMode(item,e.index,'mvSustainCost');
+    const sustaining=narrativeDuration?null:advancedMode(item,e.index,'mvSustainCost');
     // Em alvos externos a sustentação pertence ao conjurador; não anexar
     // custos locais ao afetado nem tentar validar Fluxo Extra em sua ficha.
     const sustain=sustaining&&!externalMaintainedOwner?parseSustain(sustaining,actor):null;
@@ -34,15 +36,15 @@ export function planTrackedEntries({actor,item,effects,combat=game.combat,extern
     if(sustain&&!maintained)throw new Error(`Efeito ${e.index}: sustentação requer efeito mantido.`);
     if(sustain&&outside)throw new Error(`Efeito ${e.index}: custo por turno exige combate ativo e o personagem participando do combate.`);
     const resource=e.type==='recurso'?(e.extraResource||e.affected):'pv';
-    const def=fluxByName(actor,resource);
+    const def=e.resourceId?fluxById(actor,e.resourceId):fluxByName(actor,resource);
     const key=def?.key;
     if(periodic&&(!key||!Number.isFinite(e.value)||e.value<0))throw new Error(`Efeito periódico ${e.index}: recurso/valor inválido.`);
     const delta=e.type==='cura'?Math.abs(e.value):e.type==='dano'?-Math.abs(e.value):e.value*(e.op==='subtrair'?-1:1);
     // O primeiro dos N ciclos é consumido na aplicação pelo chat.
-    if(periodic && amount===1)continue;
+    if(periodic && amount===1 && !narrativeDuration)continue;
     const trackingId=foundry.utils.randomID();
     const maintainedEffect=maintained?(e.type==='teste'&&['vantagem','desvantagem'].includes(e.op)?{trackingId,condition:true,name:entryNameForTest(item,e.index),mechanics:[{kind:'advantage',mode:e.op,scope:e.attributeKey,uses:'continuous',name:item.name}]}:e.type==='condicao'?{trackingId,condition:true,name:e.conditionName,mechanics:e.conditionMechanics??[]}:e.protection?{trackingId,protection:e.protection}:{trackingId,attributeKey:e.attributeKey,delta:(e.op==='subtrair'?-1:1)*e.value,storedOnSheet:true}):null;
-    result.push({id:trackingId,maintainedEffect,name:String(item.system.props?.[`mvEffectTitle${e.index}`]??'').trim()||`Efeito ${e.index}`,source:item.name,sourceUuid:item.uuid,combatId:outside?null:combat.id,sceneId:outside?scene.id:null,sceneBound:outside,combatantId:outside?null:member.id,remaining:outside?null:(periodic?amount-1:amount),total:amount,mode:e.duration.kind,cadence:e.cadence??'once',sustain,externalOwner:externalMaintainedOwner,periodic:periodic?{key,maxKey:def?.max,delta,diceFormula:e.diceFormula||null,type:e.type,op:e.op,itemUuid:item.uuid,damageType:e.chosenDamageType||item.system.props?.[`efeito${item.type}tipodano${e.index===1?'':e.index}`]||''}:null,createdRound:outside?null:combat.round,createdTurn:outside?null:combat.turn,createdCombatantId:outside?null:(combat.combatant?.id??null)});
+    result.push({id:trackingId,maintainedEffect,name:String(item.system.props?.[`mvEffectTitle${e.index}`]??'').trim()||`Efeito ${e.index}`,source:item.name,sourceUuid:item.uuid,combatId:outside?null:combat.id,sceneId:outside?scene?.id??null:null,sceneBound:outside,combatantId:outside?null:member.id,remaining:outside?null:(periodic?amount-1:amount),total:amount,mode:e.duration.kind,cadence:e.cadence??'once',sustain,externalOwner:externalMaintainedOwner,periodic:periodic?{key,maxKey:def?.max,delta,diceFormula:e.diceFormula||null,damageOrigin:e.damageOrigin??(e.type==='dano'?itemDamageOrigin(item):null),type:e.type,op:e.op,itemUuid:item.uuid,damageType:e.chosenDamageType||item.system.props?.[`efeito${item.type}tipodano${e.index===1?'':e.index}`]||''}:null,createdRound:outside?null:combat.round,createdTurn:outside?null:combat.turn,createdCombatantId:outside?null:(combat.combatant?.id??null)});
   }
   return result;
 }
@@ -63,6 +65,7 @@ export async function advanceDurationsAtTurnStart(combat,member,tick){
     let changed=false;
     for(const entry of active){
       if(entry.externalOwner||entry.areaOwner||entry.combatId!==combat.id||entry.combatantId!==member.id){kept.push(entry);continue;}
+      if(entry.universalTurnEnd){kept.push(entry);continue;}
       if(entry.lastProcessedTick===tick){kept.push(entry);continue;}
       // Uma Skill ativada durante o turno de OUTRO combatente só inicia seu
       // primeiro ciclo próprio quando o dono finalmente começa a agir.
@@ -80,7 +83,7 @@ export async function advanceDurationsAtTurnStart(combat,member,tick){
         catch(error){kept.push(entry);console.error(error);ui.notifications.error(`Falha ao encerrar ${entry.name}.`);}
         continue;
       }
-      if(entry.cadence==='periodic'&&entry.periodic&&remaining>0){
+      if(entry.cadence==='periodic'&&entry.periodic&&remaining>0&&entry.lastManualTick!==tick){
         const {key,diceFormula,type,op}=entry.periodic;
         const maxKey=entry.periodic.maxKey??MAX_KEYS[key];
         if(!maxKey){kept.push(entry);ui.notifications.error(`Recurso inválido em ${entry.name}.`);continue;}
@@ -99,13 +102,15 @@ export async function advanceDurationsAtTurnStart(combat,member,tick){
           const existingRoll=diceFormula?rolled[rolled.length-1]?.roll:null;
           // Não mexer em PV: o mestre/jogador decide o valor ao clicar com o
           // direito no card, após resistências, imunidades e circunstâncias.
-          manual.push(manualDamageEntry({actor,effect:entry.name,source:entry.source,amount,formula:diceFormula||`${amount} (fixo)`,damageType:entry.periodic.damageType??'',roll:existingRoll}));
+          manual.push(manualDamageEntry({actor,effect:entry.name,source:entry.source,amount,formula:diceFormula||`${amount} (fixo)`,damageType:entry.periodic.damageType??'',damageOrigin:entry.periodic.damageOrigin,legacyTypeOnly:!entry.universalStep,roll:existingRoll}));
+          if(entry.universalStep)Object.assign(manual.at(-1),{universal:true,sourceUuid:entry.periodic.sourceUuid});
         }else{
           const before=Number(patch[key]??actor.system[key]??0);
           const max=Math.max(0,Number(actor.system[maxKey]??0));
           const after=Math.min(max,Math.max(0,before+delta));
           patch[key]=after;
-          notes.push({kind:'change',name:entry.name,source:entry.source,resource:key,before,after});
+          notes.push({kind:'change',name:entry.name,source:entry.source,resource:key,
+            roll:diceFormula?rolled.at(-1)?.roll:null});
         }
       }
       changed=true;
@@ -129,6 +134,43 @@ export async function advanceDurationsAtTurnStart(combat,member,tick){
 // O custo de continuidade deve ser pago no INÍCIO do turno próprio.
 // Duração e sustentação acontecem na entrada, em sequência; os passivos vêm depois.
 const startedTicks=new Map();
+const advancedUniversalRounds=new Map();
+export async function expireUniversalTurnEndConditions(combat,previous){
+ const member=combat.combatants.get(previous.combatantId);
+ const actor=member?.actor;
+ if(!actor)return;
+ const tick=`${previous.round}:${previous.turn}:${member.id}`;
+ const entries=readTracked(actor);
+ const kept=[];
+ let changed=false;
+ for(const entry of entries){
+  const afterCreation=previous.round>entry.createdRound||(previous.round===entry.createdRound&&previous.turn>entry.createdTurn);
+  if(!entry.universalTurnEnd||entry.combatId!==combat.id||entry.combatantId!==member.id||!afterCreation||entry.lastUniversalEnd===tick){
+   kept.push(entry);continue;
+  }
+  if(entry.remaining>1)kept.push({...entry,remaining:entry.remaining-1,lastUniversalEnd:tick});
+  else await endMaintainedEffect(actor,entry);
+  changed=true;
+ }
+ if(changed)await actor.setFlag(NS,'trackedDurations',kept);
+}
+
+export async function expireUniversalRoundConditions(combat,round,ended=false){
+ const sceneId=typeof combat.scene==='string'?combat.scene:combat.scene?.id??combat.sceneId;
+ const scene=sceneId?game.scenes?.get?.(sceneId):globalThis.canvas?.scene;
+ const actors=new Map();
+ for(const actor of game.actors?.contents??[])actors.set(actor.uuid,actor);
+ for(const token of scene?.tokens?.contents??[])if(token.actor)actors.set(token.actor.uuid,token.actor);
+ for(const actor of actors.values()){
+  const entries=readTracked(actor);
+  const expired=entries.filter(entry=>entry.combatId===combat.id&&
+    ((ended&&entry.universalTurnEnd)||(Number.isSafeInteger(entry.universalExpiresRound)&&(ended||entry.universalExpiresRound<=round))));
+  if(!expired.length)continue;
+  for(const entry of expired)await endMaintainedEffect(actor,entry);
+  const ids=new Set(expired.map(entry=>entry.id));
+  await actor.setFlag(NS,'trackedDurations',readTracked(actor).filter(entry=>!ids.has(entry.id)));
+ }
+}
 async function processEnteringTurn(combat,arrival={round:combat?.round,turn:combat?.turn,member:combat?.combatant}){
  if(!combat?.started)return;
  const member=arrival.member;
@@ -136,6 +178,10 @@ async function processEnteringTurn(combat,arrival={round:combat?.round,turn:comb
  const tick=`${arrival.round}:${arrival.turn}:${member.id}`;
  if(startedTicks.get(combat.id)===tick)return;
  startedTicks.set(combat.id,tick);
+ if(game.users?.activeGM?.id===game.user?.id&&advancedUniversalRounds.get(combat.id)!==arrival.round){
+  await expireUniversalRoundConditions(combat,arrival.round);
+  advancedUniversalRounds.set(combat.id,arrival.round);
+ }
  // Todos os ciclos avançam somente aqui, nunca ao sair do turno.
   await advanceDurationsAtTurnStart(combat,member,tick);
   const tokenActor=member.actor,baseActor=game.actors?.get(member.actorId??tokenActor?.id);
@@ -193,6 +239,7 @@ async function processEnteringTurn(combat,arrival={round:combat?.round,turn:comb
    await processExternalSustains(combat,{...member,actor:sourceActor},tick);
  // Manter a ordem: primeiro processar sustentação, depois passivas de início de turno.
  if(member.actor)await performTurnStartAutomatic(member.actor);
+ if(member.actor)Hooks.callAll?.('multiversoUniversalOwnTurn',member.actor,{type:'turnStart',id:`${combat.id}:${tick}`});
 }
 
 // Fim de cena: Foundry não possui um evento universal de encerramento narrativo.
@@ -207,7 +254,7 @@ async function finishSceneEntries(sceneId, reason){
     try { const a=token.actor;if(a)actors.set(a.uuid,a); }catch(e){console.warn('Multiverso RPG | token sem ator',e);}
   }
   for(const actor of actors.values()){
-    const tracked=readTracked(actor); const ending=tracked.filter(e=>e.sceneBound===true&&e.sceneId===sceneId);
+    const tracked=readTracked(actor); const ending=tracked.filter(e=>e.sceneBound===true&&!e.narrativeDuration&&e.sceneId===sceneId);
     if(!ending.length)continue;
     const kept=tracked.filter(e=>!ending.some(x=>x.id===e.id));
     let failures=false;
@@ -219,6 +266,118 @@ async function finishSceneEntries(sceneId, reason){
     if(failures)ui.notifications.error('Não foi possível encerrar todos os bônus da cena. Revise os efeitos ativos.');
     else console.info('Multiverso RPG | efeitos de cena encerrados',actor.name,reason,ending.length);
   }
+}
+export function triggerTrackedPeriodic(actor,id){
+  const run=runQueue.then(async()=>{
+    if(!game.user?.isGM||game.users?.activeGM?.id!==game.user.id||!actor.isOwner)throw Error('Somente o mestre ativo pode acionar este efeito.');
+    const authority=await acquireUniversalAuthority();
+    try{
+      await verifyUniversalServerAuthority(authority);
+      const tracked=readTracked(actor);
+      const entry=tracked.find(value=>value.id===id);
+      if(!entry?.periodic||entry.cadence!=='periodic'||entry.areaOwner||entry.externalOwner)throw Error('Este efeito periódico não está disponível.');
+      const combat=entry.combatId&&entry.combatId===game.combat?.id?game.combat:null;
+      let tick=combat?.started&&combat.combatant?[combat.round,combat.turn,combat.combatant.id].join(':'):'';
+      if(tick&&combat.combatant.id!==entry.combatantId){
+        const ownTurn=combat.turns.findIndex(member=>member.id===entry.combatantId);
+        if(ownTurn<0)throw Error('O personagem não tem mais turno neste combate.');
+        const round=Number(combat.round)+(ownTurn<combat.turn?1:0);
+        tick=[round,ownTurn,entry.combatantId].join(':');
+      }
+      if(tick&&(entry.lastProcessedTick===tick||entry.lastManualTick===tick))throw Error('Este efeito já foi acionado neste turno.');
+      const {key,maxKey=MAX_KEYS[key],diceFormula,delta,type,op,damageType,damageOrigin}=entry.periodic;
+      if(!Object.hasOwn(MAX_KEYS,key)&&key!=='fluxoextraatual')throw Error('Fluxo do efeito indisponível.');
+      const roll=diceFormula?await new Roll(diceFormula,actor.getRollData?.()??{}).evaluate():null;
+      const amount=roll?Number(roll.total):Math.abs(delta);
+      if(!Number.isFinite(amount)||amount<0)throw Error('O efeito periódico não produziu um valor válido.');
+      const fix=tick?{'flags.multiverso-rpg.trackedDurations':tracked.map(value=>value.id===id?{...value,lastManualTick:tick}:value)}:{};
+      const speaker=ChatMessage.getSpeaker({actor});
+      if(type==='dano'){
+        if(tick)await actor.update(fix);
+        const rows=[{...manualDamageEntry({actor,effect:entry.name,source:entry.source,amount,formula:diceFormula??String(amount),damageType,damageOrigin,legacyTypeOnly:!entry.universalStep,roll}),
+          ...(entry.universalStep?{universal:true,sourceUuid:entry.periodic.sourceUuid}:{})}];
+        await ChatMessage.create({speaker,content:'<section class="mv-chat-effect"><div class="mv-chat-effect-body">'+await renderManualDamageRows(rows)+'</div></section>',rolls:roll?[roll]:[],flags:{[NS]:damageFlag(rows)}});
+        return;
+      }
+      const before=Number(actor.system[key]),max=Number(actor.system[maxKey]);
+      if(!Number.isFinite(before)||!Number.isFinite(max))throw Error('O Fluxo do efeito está indisponível.');
+      const after=Math.max(0,Math.min(max,before+(roll?(op==='subtrair'?-amount:amount):delta)));
+      await actor.update({...fix,['system.'+key]:after});
+      const content=renderTurnEventCard({actorName:actor.name,events:[{kind:'change',name:entry.name,source:entry.source,resource:key,roll}]});
+      await ChatMessage.create({speaker,content,rolls:roll?[roll]:[]});
+    }finally{await releaseUniversalAuthority(authority);}
+  });
+  runQueue=run.catch(error=>console.error('Multiverso | acionar efeito periódico',error));
+  return run;
+}
+export async function planNarrativePulse(actor,entry,balances){
+  const {key,maxKey=MAX_KEYS[key],diceFormula,delta,type,op,damageType,damageOrigin}=entry.periodic;
+  const roll=diceFormula?await new Roll(diceFormula,actor.getRollData?.()??{}).evaluate():null;
+  const amount=roll?Number(roll.total):Math.abs(delta);
+  if(!Number.isFinite(amount)||amount<0)throw Error('O efeito periódico não produziu um valor válido.');
+  if(type==='dano')return {roll,damage:{...manualDamageEntry({actor,effect:entry.name,source:entry.source,amount,
+    formula:diceFormula??String(amount),damageType,damageOrigin,roll}),universal:true,sourceUuid:entry.periodic.sourceUuid}};
+  const before=Number(balances[key]??actor.system[key]),max=Number(actor.system[maxKey]);
+  if(!Object.hasOwn(MAX_KEYS,key)&&key!=='fluxoextraatual'||!Number.isFinite(before)||!Number.isFinite(max))
+    throw Error('O Fluxo do efeito está indisponível.');
+  const after=Math.max(0,Math.min(max,before+(roll?(op==='subtrair'?-amount:amount):delta)));
+  balances[key]=after;
+  return {roll,event:{kind:'change',name:entry.name,source:entry.source,resource:key,before,after}};
+}
+
+export function advanceNarrativeDurations(){
+  const run=runQueue.then(async()=>{
+    if(!game.user?.isGM||game.users?.activeGM?.id!==game.user.id)return;
+    const actors=new Map((game.actors?.contents??[]).map(actor=>[actor.uuid,actor]));
+    for(const scene of game.scenes?.contents??[])for(const token of scene.tokens?.contents??[]){
+      if(token.actor)actors.set(token.actor.uuid,token.actor);
+    }
+    if(![...actors.values()].some(actor=>readTracked(actor).some(entry=>entry.narrativeDuration)))return;
+    const authority=globalThis.navigator?.locks?await acquireUniversalAuthority():null;
+    try{
+      await verifyUniversalServerAuthority(authority);
+      for(const actor of actors.values()){
+        const tracked=readTracked(actor);
+        if(!tracked.some(entry=>entry.narrativeDuration))continue;
+        const kept=[],balances={},events=[],rolls=[],damage=[];
+        for(const entry of tracked){
+          if(!entry.narrativeDuration){kept.push(entry);continue;}
+          if(entry.mode==='sustained'||entry.remaining>1){
+            const costs=sustainCosts(entry.sustain,actor);
+            const affordable=costs.every(cost=>cost.key&&Number.isSafeInteger(cost.amount)&&cost.amount>0&&
+              Number.isFinite(balances[cost.key]??actor.system[cost.key])&&(balances[cost.key]??actor.system[cost.key])>=cost.amount);
+            if(affordable){
+              if(entry.periodic){
+                try{
+                  const tick=await planNarrativePulse(actor,entry,balances);
+                  if(tick.roll)rolls.push(tick.roll);
+                  if(tick.damage)damage.push(tick.damage);
+                  if(tick.event)events.push(tick.event);
+                }catch(error){
+                  kept.push(entry);ui.notifications.warn(entry.name+' · '+error.message);continue;
+                }
+              }
+              for(const cost of costs)balances[cost.key]=(balances[cost.key]??actor.system[cost.key])-cost.amount;
+              kept.push(entry.mode==='sustained'?entry:{...entry,remaining:entry.remaining-1});
+              continue;
+            }
+          }
+          try{await endMaintainedEffect(actor,entry);}
+          catch(error){kept.push(entry);ui.notifications.warn(entry.name+' · '+error.message);}
+        }
+        await actor.update({...Object.fromEntries(Object.entries(balances).map(([key,value])=>['system.'+key,value])),
+          ['flags.'+NS+'.trackedDurations']:kept});
+        if(events.length||damage.length){
+          try{
+            const content=renderTurnEventCard({actorName:actor.name,events})+await renderManualDamageRows(damage);
+            await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content,rolls,flags:{[NS]:{...damageFlag(damage),universalCast:true}}});
+          }catch(error){console.error('Multiverso | card periódico de nova cena',error);}
+        }
+      }
+    }finally{await releaseUniversalAuthority(authority);}
+  });
+  runQueue=run.catch(error=>console.error('Multiverso | duração narrativa',error));
+  return run;
 }
 const closingScenes=new Set();
 function resolveCombatSceneId(combat){
@@ -241,6 +400,21 @@ function closeOnCombatStart(combat, reason){
   else console.warn('Multiverso RPG 0.1.33 | combate iniciado sem cena identificável',combat.id);
 }
 export function registerDurationTracking(){
+  Hooks.on('combatTurnChange',(combat,previous,current)=>{
+    if(game.users?.activeGM?.id!==game.user?.id||!previous?.round||
+       !(current.round>previous.round||(current.round===previous.round&&current.turn>previous.turn)))return;
+    const departure={...previous};
+    runQueue=runQueue.then(()=>expireUniversalTurnEndConditions(combat,departure)).catch(error=>console.error('Multiverso | encerrar condições no fim do turno',error));
+  });
+  const finishRounds=combat=>{
+    if(!game.user?.isGM||game.users?.activeGM?.id!==game.user.id)return;
+    advancedUniversalRounds.delete(combat.id);
+    runQueue=runQueue.then(()=>expireUniversalRoundConditions(combat,0,true)).catch(error=>console.error('Multiverso | encerrar condições por rodada',error));
+  };
+  Hooks.on('deleteCombat',finishRounds);
+  Hooks.on('updateCombat',(combat,changes)=>{
+    if(!combat.started&&('round' in (changes??{})||'started' in (changes??{})))finishRounds(combat);
+  });
   Hooks.on('combatStart', combat=>{closeOnCombatStart(combat,'combatStart');const arrival={round:combat.round,turn:combat.turn,member:combat.combatant};if(game.user.isGM)runQueue=runQueue.then(()=>processEnteringTurn(combat,arrival)).catch(err=>console.error('Multiverso | primeiro turno',err));});
   Hooks.on('createCombat',combat=>closeOnCombatStart(combat,'createCombat'));
   Hooks.on('updateCombat',(combat,changes)=>{

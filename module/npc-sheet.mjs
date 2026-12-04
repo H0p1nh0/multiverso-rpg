@@ -1,8 +1,11 @@
+import {bondRows,requestBondEnd} from './creature-bonds.mjs';
+import {defenseModifiers} from './combat-native-ui.mjs';
 import {NPC_CATEGORIES,NPC_ATTRIBUTES,NPC_SKILLS,npcBuild,npcDefaultAttributes} from './npc-rules.mjs';
 import {readPartyRegistry} from './party-manager.mjs';
 import {NPC_RELATIONS_FLAG,npcRelationGroups,setNPCRelationLevel,addNPCNamedRelation,removeNPCNamedRelation} from './npc-relations.mjs';
 import {bindInventoryUI} from './inventory-ui.mjs';
 import {rollOriginalResistance} from './resistance-test.mjs';
+import {startBleedingAction} from './bleeding-condition.mjs';
 import {npcFixedTestDisplay} from './npc-test-display.mjs';
 import {bindCombatUi,npcDefenseSummary} from './combat-native-ui.mjs';
 import {reactionStatus} from './reaction-combat.mjs';
@@ -138,10 +141,14 @@ async function useAbility(actor,id){
       rolls.push({label,roll});
     }
   }
-  if(resource&&cost)await actor.update({[`system.${resource}_atual`]:current-cost});
-  const costLine=resource&&cost?`<small>Gasto: ${cost} ${esc(resource.toUpperCase())}</small>`:'';
-  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-npc-chat"><h3>${esc(actor.name)} • ${esc(ability.name)}</h3><p><b>${esc(ability.action||'Ação')}</b></p><p>${esc(ability.summary||ability.description||'A habilidade é utilizada.')}</p>${costLine}</section>`});
-  for(const {label,roll} of rolls)await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`${esc(actor.name)} — ${esc(ability.name)} (${label})`});
+  if(!await startBleedingAction(actor))return false;
+  if(resource&&cost){
+    const remaining=finite(actor.system[`${resource}_atual`]);
+    if(cost>remaining)throw Error(`Não há ${resource.toUpperCase()} suficiente após o Sangramento.`);
+    await actor.update({[`system.${resource}_atual`]:remaining-cost});
+  }
+  const message=await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),rolls:rolls.map(({roll})=>roll),content:`<section class="mv-npc-chat"><h3>${esc(actor.name)} • ${esc(ability.name)}</h3><p><b>${esc(ability.action||'Ação')}</b></p><p>${esc(ability.summary||ability.description||'A habilidade é utilizada.')}</p>${combatRolls(rolls)}</section>`});
+  if(message)Hooks.callAll?.('multiversoVerifiedAbilityEvent',actor,{type:'habilidade_usada',id:`npc:${message.id}`});
 }
 async function announceSupport(actor,id){
   if(!game.user?.isGM)return;
@@ -225,6 +232,11 @@ export class MultiversoNPCSheet extends HandlebarsApplicationMixin(ActorSheetV2)
       };
     });
     context.npcDefenses=npcDefenseSummary(actor);
+    for(const type of ['bloqueio','esquiva']){
+      const modifiers=defenseModifiers(actor,type);
+      context.npcDefenses[type].total+=modifiers.delta;
+      context.npcDefenses[type].sources=modifiers.sources.join(', ');
+    }
     context.npcReactions=reactionStatus(actor);
     context.cortantesForca=build.cutsAttribute==='forcanumero';
     context.cortantesAgilidade=build.cutsAttribute==='agilidadenumero';
@@ -257,6 +269,26 @@ export class MultiversoNPCSheet extends HandlebarsApplicationMixin(ActorSheetV2)
     if(!(this instanceof MultiversoNPCCreationSheet)){
       OPEN_NPC_WINDOWS.add(this);
       bindCombatUi(this,root);
+      const bonds=bondRows(this.actor);
+      const panel=root.querySelector('[data-npc-panel="combate"]');
+      if(panel&&bonds.length){
+        const section=document.createElement('details'),heading=document.createElement('summary');
+        heading.textContent='Vínculos ativos';section.append(heading);
+        for(const bond of bonds){
+          const row=document.createElement('p');
+          const rule=bond.config.modifier;
+          row.textContent=[bond.name,bond.sourceSide?bond.targetName:bond.sourceName,bond.suspended?'Suspenso':'Ativo',
+            bond.deadline?'Até o fim do turno na rodada '+bond.deadline.round:'Até encerrar',rule?'Ajuste de ataque '+rule.value:'',
+            ...bond.remaining].filter(Boolean).join(' · ');
+          if(bond.canEnd&&this.actor.isOwner){
+            const end=document.createElement('button');end.type='button';end.textContent='Encerrar vínculo';
+            end.addEventListener('click',()=>void requestBondEnd(this.actor,bond.id).then(()=>this.render(false)).catch(error=>ui.notifications.error(error.message)));
+            row.append(' ',end);
+          }
+          section.append(row);
+        }
+        panel.prepend(section);
+      }
     }
     const canEdit=!!game.user?.isGM;
     const switchTab=tab=>{
@@ -373,7 +405,7 @@ export class MultiversoNPCSheet extends HandlebarsApplicationMixin(ActorSheetV2)
           const level=Number(button.dataset.level);const item=npcSupportItem(this.actor,id,level);
           if(!item)throw Error('Configure o motor de efeitos deste nível antes de usar o apoio.');
           button.disabled=true;
-          try{const ok=await executeNativeEffectTest(item,{skipAction:true});if(ok)ui.notifications?.info('Ação de Apoio executada. Registre o gasto na reserva coletiva manual da Party.');}
+          try{const ok=await executeNativeEffectTest(item,{skipAction:true,partySupport:true});if(ok)ui.notifications?.info('Ação de Apoio executada. Registre o gasto na reserva coletiva manual da Party.');}
           finally{if(button.isConnected)button.disabled=false;}
         }else if(action==='portrait'){
           const Picker=foundry.applications.apps.FilePicker.implementation;
@@ -403,3 +435,4 @@ export class MultiversoNPCCreationSheet extends MultiversoNPCSheet {
   };
   get title(){return `Multiverso RPG • Criação de NPC • ${this.actor?.name||'Sem nome'}`;}
 }
+import {combatRolls} from './compact-combat-card.mjs';

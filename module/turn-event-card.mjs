@@ -1,3 +1,4 @@
+import {combatRolls} from './compact-combat-card.mjs';
 // Multiverso RPG v0.1.84: apresentação isolada dos registros de duração/efeitos.
 // Apenas HTML: nunca altera atributos, durações, recursos ou ActiveEffects.
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -18,7 +19,7 @@ function renderEvent(event) {
     : `${resource || 'Recurso'} atualizado no início do turno.`;
   const value = ended
     ? '<span class="mv-turn-event-result mv-turn-event-result-end">Encerrado</span>'
-    : `<span class="mv-turn-event-result"><b>${escapeHtml(resource)}</b> ${escapeHtml(event.before)} <span aria-hidden="true">→</span> <strong>${escapeHtml(event.after)}</strong></span>`;
+    : event.roll?`<div data-mv-no-apply>${combatRolls([{roll:event.roll}])}</div>`:'';
   return `<div class="mv-turn-event-entry ${ended ? 'mv-turn-event-entry-end' : 'mv-turn-event-entry-change'}">
     <span class="mv-turn-event-symbol" aria-hidden="true">${ended ? '✓' : '↗'}</span>
     <div class="mv-turn-event-info"><strong class="mv-turn-event-source">${escapeHtml(displayName)}</strong>${subtitle ? `<small class="mv-turn-event-effect-name">${escapeHtml(subtitle)}</small>` : ''}<p>${escapeHtml(detail)}</p></div>

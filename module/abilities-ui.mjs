@@ -3,6 +3,8 @@ import {sourceForTrait,hasActiveTraitEffects,activateTraitEffects,deleteTraitEff
 // Execução de Skills/Técnicas delegada integralmente ao executor aprovado.
 import {kindsForTraitGroup} from './trait-entry-kinds.mjs';
 import {executeNativeEffectTest} from './native-effects.mjs';
+import {compileUniversalAbility,describeUniversalStep,universalAbilityOf,universalActions,universalOperations,universalResources} from './universal-effects.mjs';
+import {renderActivationSummary,universalActivationSummary} from './universal-summary.mjs';
 import {openAbilityDiagnostic} from './ability-diagnostics.mjs';
 
 const NS='multiverso-rpg';
@@ -37,8 +39,18 @@ function itemLabel(item){
   return TYPES[item.type]||'Habilidade';
 }
 function effects(item){
-  const origin=skillTypes.has(item.type)?item:sourceForTrait(item);
+  const origin=skillTypes.has(item.type)||universalAbilityOf(item)?item:sourceForTrait(item);
   if(!origin)return [];
+  const universal=universalAbilityOf(origin);
+  if(universal){
+    try{return compileUniversalAbility(universal).activations.flatMap(activation=>activation.steps.map(step=>({
+      name:step.condition?.name??universalOperations[step.operation],
+      action:universalActions[activation.action],
+      cost:activation.costs.map(cost=>cost.value+' '+universalResources[cost.resource]).join(' + '),
+      range:activation.range?activation.range+' m':'',
+      detail:describeUniversalStep(step,activation)
+    })));}catch(error){return [{name:'Cadastro de efeitos com erro',detail:error.message}];}
+  }
   const props=origin.system?.props??{};
   const possible=['tipo','afetado','valor','receptor','custo','atividade','alcance','duracao','detalhe','condicaores'];
   const count=Math.max(0,Math.min(5,Number(props.mvEffectCount)||0));
@@ -57,7 +69,7 @@ function summary(item){
   const level=skillTypes.has(item.type)?levelAliases.map(key=>text(props[key])).find(Boolean)||'' : '';
   const first=(key)=>e.map(x=>x[key]).find(Boolean)||'';
   const description=skillTypes.has(item.type)?text(props[item.type==='skill'?'descricaoskill':'descricaotecnica'])||text(item.system?.descricao):text(item.system?.descricao);
-  return {level,cost:first('cost'),action:first('action'),range:first('range'),duration:first('duration'),target:first('receiver'),description,effects:e};
+  return {level,cost:first('cost'),action:first('action'),range:first('range'),duration:first('duration'),target:first('receiver'),description,effects:e,activations:universalActivationSummary(universalAbilityOf(item)?item:sourceForTrait(item)??item)};
 }
 function favoriteIds(actor){const ids=actor.getFlag(NS,'combatFavoritesV1');return Array.isArray(ids)?ids:[];}
 function isFavorite(actor,item){
@@ -94,7 +106,7 @@ function details(actor,item,activeTab='descricao'){
     return `<details class="mv-ab-effect"><summary><i class="fa-solid fa-sparkles"></i><strong>${ESC(e.name)}</strong><i class="fa-solid fa-angle-down"></i></summary><div>${meta?`<div class="mv-ab-effect-meta">${meta}</div>`:''}${e.detail?`<p>${ESC(e.detail)}</p>`:''}</div></details>`;
   }).join('')}</section>`:'<div class="mv-ab-no-effects"><i class="fa-regular fa-circle-check"></i><p>Não há efeitos cadastrados neste registro.</p></div>';
   const actionable=skillTypes.has(item.type)||hasActiveTraitEffects(item);
-  const buttons=actionable?`<button type="button" class="mv-ab-action-primary" data-mv-ab-use="${ESC(item.id)}"><i class="fa-solid fa-play"></i> ${skillTypes.has(item.type)?'Usar':'Ativar'}</button>`:'';
+  const buttons=s.activations?s.activations.filter(row=>row.manual).map(row=>'<button type="button" class="mv-ab-action-primary" data-mv-ab-use="'+ESC(item.id)+'" data-mv-activation="'+ESC(row.id)+'">'+ESC(row.name)+'</button>').join(''):actionable?`<button type="button" class="mv-ab-action-primary" data-mv-ab-use="${ESC(item.id)}"><i class="fa-solid fa-play"></i> ${skillTypes.has(item.type)?'Usar':'Ativar'}</button>`:'';
   const buttonFor=(e)=>`<button type="button" class="mv-ab-action-primary" data-mv-ab-effect-use="${e.index}" data-mv-ab-id="${ESC(item.id)}"><i class="fa-solid fa-play"></i> ${ESC(e.name)}${e.cost?' · '+ESC(e.cost):''}</button>`;
   const effectButtons=s.effects.filter(e=>item.system.props?.[`mvShowUseButton${e.index}`]==='sim').map(buttonFor).join('');
   return `<div class="mv-ab-detail-head">
@@ -114,7 +126,7 @@ function details(actor,item,activeTab='descricao'){
       <button type="button" data-mv-ab-detail-tab="efeitos" role="tab" aria-selected="${activeTab==='efeitos'}" class="${activeTab==='efeitos'?'is-active':''}"><i class="fa-solid fa-sparkles"></i> Efeitos ${s.effects.length?`<span class="mv-ab-effect-count">${s.effects.length}</span>`:''}</button>
     </nav>
     <div class="mv-ab-inner-body" role="tabpanel">
-      ${activeTab==='efeitos' ? effectContent : `${attrs.length?`<div class="mv-ab-stats">${attrs.map(([k,v])=>`<div><span>${ESC(k)}</span><strong>${ESC(v)}</strong></div>`).join('')}</div>`:''}
+      ${activeTab==='efeitos' ? effectContent : `${s.activations?renderActivationSummary(s.activations):attrs.length?`<div class="mv-ab-stats">${attrs.map(([k,v])=>`<div><span>${ESC(k)}</span><strong>${ESC(v)}</strong></div>`).join('')}</div>`:''}
         ${effectButtons?`<div class="mv-ab-top-actions mv-ab-effect-actions" aria-label="Ativações dos efeitos">${effectButtons}</div>`:''}
         <section class="mv-ab-description"><h4>DESCRIÇÃO</h4><p>${s.description?ESC(s.description):'<span class="mv-ab-muted">Nenhuma descrição cadastrada.</span>'}</p></section>
         <section class="mv-ab-card-preview"><h4>CARTÃO DO CHAT <small>Pré-visualização</small></h4><div class="mv-ab-card-embed">${chatCard(actor,item)}</div></section>`}
@@ -240,8 +252,9 @@ export function bindAbilitiesUI(sheet,root){
       if(action('share'))await shareItem(actor,item);
       if(action('use')){
         if(!owned(actor))throw Error('Sem permissão para executar esta habilidade.');
-        if(skillTypes.has(item.type))await executeNativeEffectTest(item);
-        else await activateTraitEffects(item);
+        const activationId=target.dataset.mvActivation??null;
+        if(skillTypes.has(item.type)||universalAbilityOf(item))await executeNativeEffectTest(item,{activationId});
+        else await activateTraitEffects(item,{activationId});
       }
       render();
     }catch(error){console.error('Multiverso | Habilidades',error);ui.notifications.error(error?.message||'Não foi possível concluir a operação.');render();}

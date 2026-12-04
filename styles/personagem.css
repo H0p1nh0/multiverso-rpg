@@ -2438,6 +2438,100 @@
 .multiverso-item-sheet .mv-original-editor>.mv-original-tabs {margin-top:14px;}
 .multiverso-item-sheet .mv-original-editor>[data-mv-original-page="descricao"] .mv-skill-quick-summary {margin-top:4px;}
 .multiverso-item-sheet .mv-original-editor>[data-mv-original-page="descricao"] .mv-legacy-field {margin-top:11px;}
+
+.mv-universal-list {
+  margin-block: 12px;
+}
+.mv-universal-list-head, .mv-universal-activation-row, .mv-universal-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mv-universal-list-head { justify-content: space-between; margin-bottom: 10px; }
+.mv-universal-list-head :is(h3, p), .mv-universal-effect-row p { margin: 0; }
+.mv-universal-list-head h3, .mv-universal-effect-row strong { color: #f0d39c; }
+.mv-universal-list-head h3 { font-size: 20px; }
+.mv-universal-list-head p, .mv-universal-effect-row p { color: #cfbc9f; font-size: 12px; }
+.mv-universal-list-head button, .mv-universal-activation-row button, .mv-universal-toolbar button { width: auto; }
+.mv-universal-activation-row label { flex: 1 1 165px; }
+.mv-universal-activation-row { align-items: end; padding-block: 8px; }
+.mv-universal-effect-list { list-style: none; margin: 6px 0 12px; padding: 0; }
+.mv-universal-effect-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-block: 5px;
+  background: #211d28;
+  border: 1px solid #66543f;
+  border-radius: 6px;
+}
+.mv-universal-effect-row p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.mv-universal-row-actions { gap: 4px; }
+.mv-universal-row-actions button { width: 28px; min-height: 28px; padding: 0; }
+.mv-universal-row-actions button[data-command="remove"] { color: #ecaaa2; }
+.mv-universal-list-tools { margin-block: 8px; }
+.mv-universal-list-tools summary, .mv-universal-section summary { cursor: pointer; color: #f0d39c; }
+.mv-universal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 8px;
+}
+.mv-universal-window { max-height: calc(100vh - 60px); }
+.mv-universal-window .window-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mv-universal-window .mv-universal-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 20px;
+}
+.mv-universal-window .mv-universal-editor > :not(.mv-universal-scroll) { flex-shrink: 0; }
+.mv-universal-window .mv-universal-editor header p { margin-bottom: 3px; }
+.mv-universal-scroll { flex: 1; min-height: 0; overflow: auto; }
+.mv-universal-window .mv-universal-toolbar button[aria-pressed="true"] {
+  background: #60472f;
+  border-color: #c6a36b;
+  color: #ffe5b4;
+}
+.mv-universal-fields, .mv-universal-editor fieldset, .mv-universal-section > div {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 6px;
+  min-inline-size: 0;
+}
+.mv-universal-fields > :is(details, div, fieldset, p, label:has(textarea)),
+.mv-universal-section > div > :is(details, div, fieldset, p), .mv-universal-editor fieldset > :is(div, fieldset, p) {
+  grid-column: 1 / -1;
+}
+.mv-universal-section { border: 1px solid #806746; border-radius: 6px; background: #211d28; }
+.mv-universal-section summary { padding: 8px 10px; background: #332a30; border-radius: 5px; }
+.mv-universal-section > div { padding: 8px 10px; }
+.mv-universal-editor fieldset > button { justify-self: start; width: auto; }
+.mv-universal-editor :is(input, select, textarea) { min-inline-size: 0; }
+.mv-universal-editor select[multiple] { min-height: 104px; }
+.mv-universal-editor [aria-invalid="true"] { border-color: #ec8581; }
+.mv-universal-preview { padding: 9px 11px; margin-block: 9px 3px; border-left: 2px solid #a98a5c; background: #211d28; max-height: 110px; overflow: auto; }
+.mv-universal-preview p { white-space: pre-line; margin: 4px 0 0; }
+.mv-universal-editor [data-error], .mv-universal-list [data-list-error] { color: #ecaaa2; }
+.mv-universal-editor [data-error]:empty, .mv-universal-list [data-list-error]:empty { margin: 0; }
+.mv-universal-window .mv-effect-window-footer { justify-content: flex-end; }
+@media (max-width: 580px) {
+  .mv-universal-effect-row, .mv-universal-fields, .mv-universal-section > div { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width:640px){
   .multiverso-item-sheet .mv-trait-main-tabs button {flex:1;min-width:0;}
   .multiverso-item-sheet .mv-trait-effect-target-panel {padding:12px;}
@@ -2705,39 +2799,7 @@
 /* v0.2.49 — Inventário: armazenamento sempre ocupa a última linha completa. */
 .multiverso-personagem .mv-inventory-v218 .mv-inventory-groups > [data-mv-inv-group="armazenamento"] {grid-column:1/-1;}
 
-/* v0.2.49 — Rolagens nativas do Foundry, com identidade Multiverso escura e dourada. */
-#chat-log .chat-message:has(.dice-roll),
-#chat-log .chat-message:has(.mv-item-motor-chat),
-.chat-log .chat-message:has(.dice-roll),
-.chat-log .chat-message:has(.mv-item-motor-chat) {
-  background:linear-gradient(145deg,#18151b,#211a18)!important;
-  border:1px solid #94703f!important;
-  border-radius:10px!important;
-  color:#e9d5b3!important;
-}
-#chat-log .chat-message:has(.dice-roll) .message-header,
-#chat-log .chat-message:has(.mv-item-motor-chat) .message-header,
-.chat-message.mv-item-chat-message .message-header {color:#d8bd91!important;border-bottom:1px solid #745536!important;}
-#chat-log .chat-message:has(.dice-roll) .message-header *,
-.chat-message.mv-item-chat-message .message-header * {color:#e8d2ad!important;}
-#chat-log .chat-message:has(.dice-roll) .message-content,
-#chat-log .chat-message:has(.dice-roll) .message-content p,
-#chat-log .chat-message:has(.dice-roll) .dice-roll,
-.chat-message.mv-item-chat-message .message-content {color:#f0dfc0!important;}
-#chat-log .chat-message:has(.dice-roll) .dice-formula,
-#chat-log .chat-message:has(.dice-roll) .dice-total,
-#chat-log .chat-message:has(.dice-roll) .dice-tooltip,
-#chat-log .chat-message:has(.dice-roll) .dice-tooltip .part-header,
-.chat-message.mv-item-chat-message .dice-formula,
-.chat-message.mv-item-chat-message .dice-total {
-  background:#241d1b!important;
-  border:1px solid #82603a!important;
-  color:#f5dba8!important;
-  box-shadow:none!important;
-}
-#chat-log .chat-message:has(.dice-roll) .dice-tooltip .dice,
-#chat-log .chat-message:has(.dice-roll) .dice-tooltip .part-total {color:#e7ca9a!important;}
-#chat-log .chat-message:has(.mv-item-damage-flavor) .dice-formula {display:none!important;}
+/* Cabeçalhos e controles dos cards antigos de equipamento. */
 .chat-message .mv-item-damage-flavor {display:grid;gap:5px;padding:8px 0;border-bottom:1px solid #6a5134;color:#ead3aa;}
 .chat-message .mv-item-damage-flavor strong {color:#f2ce89;font:700 16px Georgia,serif;}
 .chat-message .mv-item-damage-flavor small {color:#cab38b;font:11px/1.35 sans-serif;overflow-wrap:anywhere;}
@@ -2907,3 +2969,52 @@
 .multiverso-personagem .mv-v-attribute-bonus,
 .multiverso-personagem .mv-v-favorite-breakdown {font-size:10px;line-height:1.25;color:#d8bd8e;font-weight:650;text-align:center;}
 .multiverso-personagem .mv-v-favorite-breakdown {max-width:100%;white-space:normal;}
+
+.mv-chat-effect .mv-manual-damage-caption b,
+.mv-chat-effect .mv-manual-damage-caption small,
+.mv-chat-effect .mv-manual-damage-formula,
+.mv-chat-effect .mv-chat-effect-body p { color: #f0dfc0; }
+
+.mv-universal-use { padding: 8px 10px; border: 1px solid #6d5740; border-radius: 6px; }
+.mv-universal-list-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mv-universal-list-footer [data-mv-execute-test] { background: #55391f; border-color: #b68e58; font-weight: 700; }
+.mv-universal-checkboxes { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; }
+.mv-universal-checkboxes label { display: flex; gap: 4px; align-items: center; }
+.mv-universal-help { grid-column: 1 / -1; color: #e3c99f; }
+
+.mv-universal-entry { display: grid; align-items: end; gap: 7px; grid-template-columns: repeat(2,minmax(0,1fr)) auto; }
+.mv-universal-entry > :is(div,fieldset,small) { grid-column: 1 / -1; }
+.mv-universal-entry > button { width: auto; justify-self: start; }
+@media (max-width: 600px) { .mv-universal-entry { grid-template-columns: minmax(0,1fr); } }
+
+.mv-universal-cast .mv-chat-effect-header { display: grid; gap: 4px; }
+.mv-universal-cast .mv-chat-effect-body { display: grid; gap: 9px; }
+.mv-cast-resistance { padding: 8px 0; border-bottom: 1px solid #705a3e; color: #f0dfc0; }
+.mv-cast-metrics { display: flex; gap: 10px; margin-block: 5px; }
+.mv-cast-metrics span { flex: 1; background: #2e2630; padding: 4px 8px; border-radius: 4px; }
+.mv-universal-cast button { color: #f7e0aa; background: #2c232d; border-color: #9e7e51; margin-block: 3px; }
+.mv-universal-cast button:disabled { color: #d1bea2; background: #3a323b; opacity: .8; }
+.mv-chat-automatic .mv-chat-effect-header small { color: #e7cca0; }
+.mv-chat-automatic .mv-chat-effect-body p { margin-block: 6px; }
+
+.mv-universal-effects-heading { margin-top: 10px; }
+.mv-universal-use-summary { padding: 8px 10px; border: 1px solid #705a3e; border-radius: 5px; margin-block: 6px; }
+
+
+
+.mv-cast-damage-title { display: block; margin-bottom: 6px; color: #f0d39c; }
+
+.mv-universal-list .mv-universal-effects-heading { padding: 8px 12px; margin: 8px 0; }
+.mv-universal-effects-heading h3 { font-size: 15px; }
+.mv-universal-effects-heading button { padding: 6px 10px; }
+.mv-universal-list > .mv-original-empty { padding: 14px; margin: 0 0 8px; }
+.mv-universal-cast { background: #201a22; color: #f0dfc0; border: 1px solid #846846; }
+.mv-universal-cast h4 { color: #f0d39c; margin: 0; font-weight: 700; }
+.mv-universal-cast p { margin: 3px 0; }
+.mv-universal-cast .mv-cast-metrics span { display: grid; justify-items: center; gap: 2px; padding: 5px 8px; }
+.mv-cast-metrics small { text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: #e5c99d; }
+.mv-cast-metrics strong { font-size: 1.35em; color: #fff0d0; line-height: 1.1; }
+.mv-cast-outcome { font-weight: 700; }
+.mv-cast-outcome.is-success { color: #bce1b8; }
+.mv-cast-outcome.is-failure { color: #ffb9a7; }
+.mv-cast-effects { display: grid; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid #705a3e; }

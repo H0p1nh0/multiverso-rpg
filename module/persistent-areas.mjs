@@ -1,3 +1,4 @@
+import {itemDamageOrigin} from './damage-profile.mjs';
 import {changeList,conditionFlags} from "./condition-mechanics.mjs";
 // Áreas persistentes: a entrada/saída é acompanhada por token, não por rolagens
 // automáticas de PV. O GM é a única autoridade sobre disparos de auras.
@@ -6,11 +7,13 @@ import {planTrackedEntries,readTracked} from './effect-tracking.mjs';
 import {buildAttributeActivationPatch,endMaintainedEffect} from './maintained-attributes.mjs';
 import {rollOriginalResistance} from './resistance-test.mjs';
 import {manualDamageEntry,renderManualDamageRows,damageFlag} from './damage-cards.mjs';
-import {fluxByName} from './extra-flux.mjs';
+import {fluxById,fluxByName} from './extra-flux.mjs';
 import {sustainCosts} from './advanced-motor.mjs';
+import {combatRolls} from './compact-combat-card.mjs';
 import {planPriority,equivalentMaintained} from './effect-priority.mjs';
 const NS='multiverso-rpg';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reconciliation=new Map();
 const running=new Set(),closing=new Set(),pending=new Map(),beforeMovement=new Map(),lastKnownPositions=new Map();
 // Authorized map movements are tracked locally on the GM client. This avoids
 // depending solely on Document update options, which can be normalized by core.
@@ -68,7 +71,8 @@ export function ownDamageTick(combat,token){if(!combat?.started||!token?.actor)r
 const combatTurns=combat=>Array.from(combat?.turns??combat?.combatants?.contents??[]);
 export function casterTurnIndex(combat,data){
  const turns=combatTurns(combat);
- return turns.findIndex(c=>c.id===data.combatantId || (data.sourceActorId&&c.actor?.id===data.sourceActorId) || (data.sourceActorId&&c.actorId===data.sourceActorId));
+ const assigned=turns.findIndex(c=>c.id===data.combatantId);
+ return assigned>=0?assigned:turns.findIndex(c=>data.sourceActorId&&(c.actor?.id===data.sourceActorId||c.actorId===data.sourceActorId));
 }
 export function ownTurnOrdinal(round,turn,casterIndex){
  return Number(round)-(Number(turn)<casterIndex?1:0);
@@ -105,6 +109,10 @@ export function softenAuraTemplate(template){
 }
 const refreshAuraVisual=doc=>{softenAuraTemplate(doc);if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>softenAuraTemplate(doc));};
 const clean=s=>JSON.parse(JSON.stringify(s));
+export function persistentAuraDocument(template){
+ if(!template?.getFlag(NS,'persistentArea')?.universal)return template;
+ return template.parent?.regions?.get(template.id)??template;
+}
 export const areaMatchesDisposition=(disposition,mode='all')=>mode==='all'||Number(disposition)===(mode==='friendly'?1:-1);
 export const eligibleAuraToken=(token,data)=>{const own=token?.actor&&(token.actor.uuid===data.sourceUuid||token.actor.id===data.sourceActorId);return own?data.includeCaster!==false:areaMatchesDisposition(token?.disposition??token?.document?.disposition,data.targetMode??'all');};
 // Histórico por Actor UUID: sair/reentrar com outro token não concede o mesmo
@@ -150,18 +158,26 @@ export function persistentTemplateData({area,scene,item,source,castId,effects,in
  const inCombat=!!combat?.started;
 
  return {t:area.type,x:center.x,y:center.y,direction:area.direction??0,distance:sceneDistanceSafe(d,scene),angle:area.type==='cone'?area.angle:undefined,width:area.type==='ray'?area.width/(Number(scene.grid.size)/Number(scene.grid.distance)):undefined,
-  fillColor:'#53426d',borderColor:'#e8be72',flags:{[NS]:{persistentArea:{castId,sourceUuid:source.uuid,sourceActorId:source.id,itemUuid:item.uuid,sceneId:scene.id,combatId:inCombat?combat.id:null,combatantId:casterId,remaining:effects[0].duration.kind==='sustained'?null:effects[0].duration.amount,duration:effects[0].duration.kind,lastDamageTicks:{},lastDamageEntries:{},conditionRecipients:createdLinks.filter(link=>link.ids?.length&&effects.some(e=>e.type==='condicao'&&e.cadence==='maintained')).map(link=>link.actorUuid),targetMode,reapplyMode,includeCaster,maxMoveMeters:maxMove,lastMoveRound:inCombat?combat.round:0,roundStartPosition:center,sharedSustain,createdRound:inCombat?combat.round:0,createdTurn:inCombat?combat.turn:0,createdCombatantId:member?.id??null,firstOwnStartSeen:effects[0].duration.kind==='rounds'?true:seen,lastOwnOrdinal:ordinal,lastCountedRound:inCombat?combat.round:0,area:{type:cleanArea.type,center:cleanArea.center,radius:cleanArea.radius,direction:cleanArea.direction,angle:cleanArea.angle,width:cleanArea.width},effects:clean(effects.map(e=>({...e,chainMode:null,sustainCost:null}))),insideTokenIds:initialTargets.map(t=>t.id),maxTargets:Math.min(...effects.map(e=>Number(item.system?.props?.[`efeito${item.type}qtdalvos${e.index===1?'':e.index}`])).filter(x=>Number.isInteger(x)&&x>0),25),links:createdLinks}}}};
+  fillColor:'#53426d',borderColor:'#e8be72',flags:{[NS]:{persistentArea:{castId,sourceUuid:source.uuid,sourceActorId:source.id,itemUuid:item.uuid,itemName:item.name,sceneId:scene.id,combatId:inCombat?combat.id:null,combatantId:casterId,remaining:effects[0].duration.kind==='sustained'?null:effects[0].duration.amount,duration:effects[0].duration.kind,lastDamageTicks:{},lastDamageEntries:{},conditionRecipients:createdLinks.filter(link=>link.ids?.length&&effects.some(e=>e.type==='condicao'&&e.cadence==='maintained')).map(link=>link.actorUuid),targetMode,reapplyMode,includeCaster,maxMoveMeters:maxMove,lastMoveRound:inCombat?combat.round:0,roundStartPosition:center,sharedSustain,createdRound:inCombat?combat.round:0,createdTurn:inCombat?combat.turn:0,createdCombatantId:member?.id??null,firstOwnStartSeen:effects[0].duration.kind==='rounds'?true:seen,lastOwnOrdinal:ordinal,lastCountedRound:inCombat?combat.round:0,area:{type:cleanArea.type,center:cleanArea.center,radius:cleanArea.radius,direction:cleanArea.direction,angle:cleanArea.angle,width:cleanArea.width},effects:clean(effects.map(e=>({...e,chainMode:null,sustainCost:null}))),insideTokenIds:initialTargets.map(t=>t.id),maxTargets:Math.min(...effects.map(e=>Number(item.system?.props?.[`efeito${item.type}qtdalvos${e.index===1?'':e.index}`])).filter(x=>Number.isInteger(x)&&x>0),25),links:createdLinks}}}};
 }
 function sceneDistanceSafe(d,scene){const units=String(scene?.grid?.units??'m').toLowerCase(),feet=units.includes('ft')||units.includes('pés')||units.includes('pes');return d.value*(d.unit==='m'&&feet?3.280839895:d.unit==='ft'&&!feet?1/3.280839895:1);}
 const trackedIds=a=>readTracked(a).map(e=>e.id);
-async function cleanupLinks(links){
+async function cleanupLinks(links,castId=null){
  for(const link of links??[]){
   let actor;try{actor=await fromUuid(link.actorUuid);}catch(_){}if(!actor)continue;
-  const old=readTracked(actor),ending=old.filter(e=>(link.ids??[]).includes(e.id));
+  const old=readTracked(actor),ending=old.filter(e=>(link.ids??[]).includes(e.id)&&(!castId||!e.areaOwner||e.areaOwner===castId));
   if(!ending.length)continue;
   for(const entry of ending)if(entry.maintainedEffect)await endMaintainedEffect(actor,entry);
-  await actor.setFlag(NS,'trackedDurations',old.filter(e=>!ending.some(x=>x.id===e.id)));
+  await actor.setFlag(NS,'trackedDurations',readTracked(actor).filter(e=>!ending.some(x=>x.id===e.id)));
  }
+}
+export function ownedPersistentAuras(actor,scenes=globalThis.game?.scenes){
+ if(!actor?.uuid)return [];
+ return [...(scenes??[])].flatMap(scene=>(scene.templates?.contents??[]).flatMap(template=>{
+  const document=persistentAuraDocument(template);
+  const data=document.getFlag(NS,'persistentArea');
+  return data?.sourceUuid===actor.uuid&&data.castId&&!data.pendingSource?[{document,data}]:[];
+ }));
 }
 async function cleanupCasterControl(data){
  let source;try{source=await fromUuid(data.sourceUuid);}catch(_){}if(!source)return;
@@ -169,18 +185,29 @@ async function cleanupCasterControl(data){
  // Remove the marker even if its linked tracked entry was manually removed.
  const markers=Array.from(source.effects??[]).filter(e=>e.getFlag(NS,'persistentAreaCastId')===data.castId);
  for(const marker of markers)await marker.delete();
- if(owned.length)await source.setFlag(NS,'trackedDurations',nsEntries.filter(e=>!owned.some(x=>x.id===e.id)));
+ const patch={};
+ if(owned.length)patch['flags.'+NS+'.trackedDurations']=nsEntries.filter(e=>!owned.some(x=>x.id===e.id));
+ for(const flag of data.universal?['universalAuraCasts','universalAuraPayments']:['universalAuraPayments']){
+  if(Object.hasOwn(source.getFlag(NS,flag)??{},data.castId))patch['flags.'+NS+'.'+flag+'.-='+data.castId]=null;
+ }
+ if(Object.keys(patch).length)await source.update(patch);
 }
 export async function finishPersistentArea(template,{remove=true}={}){
  if(!game.user?.isGM||!template)return;
- const data=template.getFlag(NS,'persistentArea');if(!data||closing.has(template.uuid))return;
+ template=persistentAuraDocument(template);
+ let data=template.getFlag(NS,'persistentArea');if(!data||closing.has(template.uuid))return false;
+ if(data.universal&&game.users?.activeGM?.id!==game.user.id)return;
  closing.add(template.uuid);claimedDamage.delete(template.uuid);pending.delete(template.uuid);
  try{
-  await cleanupLinks(data.links);
+  await reconciliation.get(template.uuid);
+  data=template.getFlag(NS,'persistentArea')??data;
+  await cleanupLinks(data.links,data.castId);
   await cleanupCasterControl(data);
-  if(remove&&template.parent?.getEmbeddedDocument?.('MeasuredTemplate',template.id))await template.delete();
+  if(remove&&(template.documentName==='Region'?template.parent?.regions?.has(template.id):template.parent?.getEmbeddedDocument?.('MeasuredTemplate',template.id)))await template.delete();
+  return true;
  }catch(error){console.error('Multiverso | encerramento de aura',error);ui.notifications.error(`Não foi possível encerrar a aura ${template.id}; confira efeitos ativos.`);}
  finally{closing.delete(template.uuid);}
+ return false;
 }
 function currentInside(template,data,movement=null){
  const result=[];
@@ -189,7 +216,13 @@ function currentInside(template,data,movement=null){
   const center=movement?.tokenId===token.id?movement.to:tokenCenter(token);
   if(pointInsideArea(center,data.area))result.push(token);
  }
- return result;
+ if(!data.universal)return result;
+ const unique=new Map();
+ for(const token of result){
+  const uuid=token.actor.uuid;
+  if(!unique.has(uuid)||data.insideTokenIds?.includes(token.id))unique.set(uuid,token);
+ }
+ return [...unique.values()];
 }
 // Aplicar prioridades também nas ENTRADAS POSTERIORES. Na ativação inicial,
 // a rota external-advanced já chama planPriority; os dois caminhos devem
@@ -205,16 +238,22 @@ async function enterArea(data,token){
  const actor=token.actor,item=await fromUuid(data.itemUuid);
  if(!item||!actor||!actor.isOwner)throw Error('Aura sem Skill ou permissão do ator.');
  const old=readTracked(actor),effects=data.effects,tracked=effects.filter(e=>e.cadence==='maintained');
+ if(data.universal){
+  const linked=old.filter(entry=>entry.areaOwner===data.castId);
+  if(linked.length)return {actorUuid:actor.uuid,tokenId:token.id,ids:linked.map(entry=>entry.id),conditionGranted:true};
+ }
  const history=data.conditionRecipients??[];
  const activeSameCast=old.some(e=>e.areaOwner===data.castId&&e.maintainedEffect?.condition);
  const canCondition=mayApplyAuraCondition(actor.uuid,history,data.reapplyMode,activeSameCast);
  const eligibleTracked=tracked.filter(e=>e.type!=='condicao'||canCondition);
  const priority=planAuraEntryPriority(item,eligibleTracked,old);
- const entries=planTrackedEntries({actor,item,effects:priority.included.map(s=>s.effect),externalSustainOwner:data.sharedSustain?data.sourceUuid:null});
+ const entries=planTrackedEntries({actor,item,effects:priority.included.map(s=>s.effect),
+   combat:data.universal?null:game.combat,externalSustainOwner:data.sharedSustain?data.sourceUuid:null});
  for(const entry of entries){
   entry.areaOwner=data.castId;
+  if(data.universal)entry.sceneBound=false;
   // Entrar com aura próxima do fim nunca reabre sua duração original.
-  if(data.duration!=='sustained')entry.remaining=Math.min(Number(entry.remaining),Number(data.remaining));
+  if(data.duration!=='sustained')entry.remaining=data.universal?Number(data.remaining):Math.min(Number(entry.remaining),Number(data.remaining));
  }
  const replaced=priority.removals.map(entry=>{
   const marker=[...(actor.effects??[])].find(x=>x.getFlag(NS,'trackingId')===entry.id);
@@ -268,6 +307,13 @@ export function shouldTriggerAuraEntry({from=null,to=null,area=null}={}){
  return !!from&&!!to&&!!area&&!pointInsideArea(from,area)
   &&(pointInsideArea(to,area)||segmentTouchesArea(from,to,area));
 }
+export async function renderAuraResults(results){
+ const blocks=[];
+ for(const {actorName,display,manual} of results){
+  blocks.push(`<div class="mv-aura-auto-applied" data-mv-aura-heal-auto="true"><strong>${esc(actorName)}</strong>${combatRolls(display)}</div>${await renderManualDamageRows(manual)}`);
+ }
+ return blocks.join('');
+}
 export async function rollAuraDamageOnce(template,token,data,tick,reason='turno'){
  const periodic=(data.effects??[]).filter(e=>e.type==='dano'||(reason!=='entrada'&&e.cadence==='periodic'&&['cura','recurso'].includes(e.type)));
  if(!tick||!periodic.length)return false;
@@ -275,32 +321,34 @@ export async function rollAuraDamageOnce(template,token,data,tick,reason='turno'
  try{
   const actor=token.actor,item=await fromUuid(data.itemUuid);
   if(!actor||!item||!actor.isOwner)throw Error('Aura sem Skill ou permissão do personagem.');
-  const manual=[],rolls=[],patch={},notes=[];
+  const manual=[],rolls=[],patch={},display=[];
   for(const effect of periodic){
    let amount=Number(effect.value??0),roll=null;
    if(effect.diceFormula){roll=new Roll(effect.diceFormula,actor.getRollData?.()??{});await roll.evaluate();amount=Number(roll.total);rolls.push(roll);}
    if(!Number.isFinite(amount)||amount<0)throw Error('Valor de efeito periódico inválido.');
    if(effect.type==='dano'){
-    manual.push(manualDamageEntry({actor,effect:`${item.name} • Aura`,amount,formula:effect.diceFormula||`${amount} (fixo)`,damageType:effect.chosenDamageType||'',roll,source:item.name,index:effect.index}));
+    manual.push(manualDamageEntry({actor,effect:`${item.name} • Aura`,amount,formula:effect.diceFormula||`${amount} (fixo)`,
+     damageType:effect.chosenDamageType||item.system?.props?.[`efeito${item.type}tipodano${effect.index===1?'':effect.index}`]||'',
+     damageOrigin:effect.damageOrigin??itemDamageOrigin(item),legacyTypeOnly:!data.universal,roll,source:item.name,index:effect.index}));
     continue;
    }
-   const resource=fluxByName(actor,effect.type==='cura'?'pv':effect.affected);
+   const resource=effect.resourceId?fluxById(actor,effect.resourceId):fluxByName(actor,effect.type==='cura'?'pv':effect.affected);
    if(!resource)throw Error('Fluxo de aura inválido no personagem.');
    const before=Number(patch[resource.key]??actor.system[resource.key]);const max=Number(actor.system[resource.max]);
    if(!Number.isFinite(before)||!Number.isFinite(max))throw Error('Valor ou máximo do Fluxo inválido.');
    const delta=amount*(effect.type==='recurso'&&effect.op==='subtrair'?-1:1);
    const after=Math.max(0,Math.min(max,before+delta));patch[resource.key]=after;
-   // Usar o MESMO HTML de Roll que o Foundry usa em seus cards padrão.
-   // O valor já foi aplicado à ficha; o clique direito não pode aplicar cura dupla.
-   const detail=roll?`<div class="mv-damage-roll-native mv-aura-auto-applied" data-mv-aura-heal-auto="true" title="Rolagem nativa. O Fluxo já foi atualizado automaticamente.">${await roll.render()}</div>`:'';
-   notes.push(`<p>${esc(resource.label)}: ${esc(before)} → ${esc(after)}</p>${detail}`);
+   display.push({label:delta<0?'Redução de '+resource.label:'Recuperação de '+resource.label,
+    roll,total:amount,formula:effect.diceFormula??String(effect.value)});
   }
   const caption=reason==='conjuracao'?'Ativação da aura':reason==='entrada'?'Entrada na área':'Turno do afetado';
   const before=Object.fromEntries(Object.keys(patch).map(k=>[k,Number(actor.system[k])]));
   let saved=false;
   try{
    if(Object.keys(patch).length){await actor.update(Object.fromEntries(Object.entries(patch).map(([k,v])=>[`system.${k}`,v])));saved=true;}
-   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-chat-effect"><div class="mv-chat-effect-header"><strong>${esc(item.name)} • Aura</strong><small>${esc(actor.name)} • ${caption}</small></div><div class="mv-chat-effect-body">${notes.join('')}${await renderManualDamageRows(manual)}<small>Aplica na conjuração, a cada entrada real e no início do turno próprio. Dano em PV exclusivamente por botão direito.</small></div></section>`,rolls,flags:{[NS]:damageFlag(manual)}});
+   const result={actorName:actor.name,rolls,display,manual};
+   if(reason==='conjuracao')return result;
+   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-chat-effect"><div class="mv-chat-effect-header"><strong>${esc(item.name)} • Aura</strong><small>${caption}</small></div><div class="mv-chat-effect-body">${await renderAuraResults([result])}</div></section>`,rolls,flags:{[NS]:damageFlag(manual)}});
   }catch(error){if(saved)try{await actor.update(Object.fromEntries(Object.entries(before).map(([k,v])=>[`system.${k}`,v])));}catch(revert){console.error('Aura | falha no rollback',revert);}throw error;}
   return true;
  }catch(err){releaseDamage(template,token,tick);throw err;}
@@ -310,28 +358,32 @@ export async function rollAuraDamageOnce(template,token,data,tick,reason='turno'
 // Não é um evento de movimento: é uma operação explícita, executada uma vez
 // após a Skill ter sido registrada e os custos contabilizados.
 export async function rollInitialAuraDamage(template,targets){
- if(!game.user?.isGM||!template)return;
+ if(!game.user?.isGM||!template)return [];
  const data=template.getFlag(NS,'persistentArea');
- if(!data?.effects?.some(e=>e.type==='dano'||(e.cadence==='periodic'&&['recurso','cura'].includes(e.type))))return;
- const ticks={...(data.lastDamageTicks??{})};let changed=false;
+ if(!data?.effects?.some(e=>e.type==='dano'||(e.cadence==='periodic'&&['recurso','cura'].includes(e.type))))return [];
+ const ticks={...(data.lastDamageTicks??{})},results=[];
  for(const target of targets??[]){
   const token=target?.document??target;
   if(!token?.id||!token.actor||!pointInsideArea(tokenCenter(token),data.area))continue;
   const tick=ownDamageTick(game.combat,token)??`conjuracao:${data.castId}`;
   if(ticks[token.id]===tick)continue;
-  try{if(await rollAuraDamageOnce(template,token,{...data,lastDamageTicks:ticks},tick,'conjuracao')){ticks[token.id]=tick;changed=true;}}
+  try{const result=await rollAuraDamageOnce(template,token,{...data,lastDamageTicks:ticks},tick,'conjuracao');
+   if(result){ticks[token.id]=tick;results.push(result);}}
   catch(err){console.error('Multiverso | rolagem inicial de aura',err);ui.notifications.error(`A aura foi criada, mas não foi possível publicar o dano inicial de ${token.actor.name}.`);}
  }
- if(changed){
+ if(results.length){
   // Entrada/saída e contagem de duração podem ser atualizadas enquanto o chat
   // publica os dados. Nunca sobrescrever esses campos com um snapshot antigo.
   const current=template.getFlag(NS,'persistentArea')??data;
-  await template.setFlag(NS,'persistentArea',{...current,lastDamageTicks:{...(current.lastDamageTicks??{}),...ticks}});
+  await template.setFlag(NS,'persistentArea',{...current,lastDamageTicks:{...(current.lastDamageTicks??{}),...ticks}})
+   .catch(error=>console.error('Multiverso | Guardar rolagens iniciais da aura',error));
  }
+ return results;
 }
 
 export async function reconcilePersistentArea(template,{movement=null,turnStart=false}={}){
  if(!game.user?.isGM||!template)return;
+ template=persistentAuraDocument(template);
  const uuid=template.uuid;
  if(running.has(uuid)){
   const old=pending.get(uuid)??{movements:[],turnStart:false};
@@ -341,13 +393,51 @@ export async function reconcilePersistentArea(template,{movement=null,turnStart=
   return;
  }
  if(closing.has(uuid))return;
- const data=template.getFlag(NS,'persistentArea');if(!data||data.sceneId!==canvas?.scene?.id)return;
+ let data=template.getFlag(NS,'persistentArea');if(!data||data.sceneId!==canvas?.scene?.id||
+   (data.universal&&game.users?.activeGM?.id!==game.user.id))return;
  running.add(uuid);
+ let settled;
+ reconciliation.set(uuid,new Promise(resolve=>{settled=resolve;}));
  try{
+  if(data.universal&&data.pendingSource){
+   const actor=await fromUuid(data.sourceUuid);
+   if(!actor?.getFlag(NS,'universalAuraCasts')?.[data.castId])return;
+   data={...data,pendingSource:false};
+   await template.setFlag(NS,'persistentArea',data);
+  }
+  const movedToken=movement&&template.parent?.tokens?.get?.(movement.tokenId);
+  const sourceToken=data.followTokenUuid?template.parent?.tokens?.contents?.find(token=>token.uuid===data.followTokenUuid):null;
+  const center=sourceToken?(movedToken?.uuid===sourceToken.uuid?movement.to:tokenCenter(sourceToken)):null;
+  if(center&&(Math.abs(data.area.center.x-center.x)>.01||Math.abs(data.area.center.y-center.y)>.01)){
+   const area={...data.area,center};
+   const visual=template.parent?.templates?.get?.(template.id)??template;
+   const release=approveAuraMovement(visual,center);
+   try{
+    const patch={['flags.'+NS+'.persistentArea.area']:area};
+    if(template.documentName==='Region'){
+     const dx=center.x-visual.x,dy=center.y-visual.y;
+     const shapes=template.toObject().shapes.map(shape=>({...shape,x:shape.x+dx,y:shape.y+dy}));
+     await template.update({...patch,shapes});
+    }else await visual.update({...patch,x:center.x,y:center.y});
+   }
+   finally{release();}
+   data={...data,area};
+   template=persistentAuraDocument(visual);
+  }
   // Use the explicit destination before TokenDocument animation has finished.
   const tokens=currentInside(template,data,movement),inside=new Set(tokens.map(t=>t.id));
-  const previous=new Set(data.insideTokenIds??[]),leave=[...previous].filter(id=>!inside.has(id));
+  const previous=new Set(data.insideTokenIds??[]);
   const links=[...(data.links??[])];const damageTicks={...(data.lastDamageTicks??{})};
+  if(data.universal){
+   for(let i=0;i<links.length;i++){
+    const link=links[i],replacement=tokens.find(token=>token.actor.uuid===link.actorUuid);
+    if(!replacement||replacement.id===link.tokenId)continue;
+    previous.delete(link.tokenId);
+    previous.add(replacement.id);
+    links[i]={...link,tokenId:replacement.id};
+   }
+  }
+  const leave=[...previous].filter(id=>!inside.has(id));
   const conditionRecipients=new Set(data.conditionRecipients??[]);
   const entryTicks={...(data.lastDamageEntries??{})};
   for(const id of leave){const outgoing=links.filter(l=>l.tokenId===id);if(outgoing.length)await cleanupLinks(outgoing);for(let i=links.length-1;i>=0;i--)if(links[i].tokenId===id)links.splice(i,1);}
@@ -395,8 +485,17 @@ export async function reconcilePersistentArea(template,{movement=null,turnStart=
    &&JSON.stringify(mergedTicks)===JSON.stringify(current.lastDamageTicks??{})
    &&JSON.stringify(mergedEntries)===JSON.stringify(current.lastDamageEntries??{});
   if(!unchanged)await template.setFlag(NS,'persistentArea',{...current,insideTokenIds:nextIds,links,conditionRecipients:[...conditionRecipients],lastDamageTicks:mergedTicks,lastDamageEntries:mergedEntries});
+  if(!unchanged&&movement?.eventId&&game.users?.activeGM?.id===game.user.id){
+   const token=template.parent?.tokens?.get?.(movement.tokenId);
+   const wasInside=previous.has(movement.tokenId), isInside=kept.has(movement.tokenId);
+   if(token?.actor&&wasInside!==isInside)Hooks.callAll?.('multiversoVerifiedAbilityEvent',token.actor,{
+    type:isInside?'area_enter':'area_exit',id:`${template.uuid}:${movement.eventId}`,targetUuid:data.sourceUuid
+   });
+  }
  }finally{
   running.delete(uuid);
+  reconciliation.delete(uuid);
+  settled();
   const queued=pending.get(uuid);pending.delete(uuid);
   if(queued&&!closing.has(uuid))queueMicrotask(()=>{
    // Não perder duas entradas rápidas por sobrescrever um único movement.
@@ -429,28 +528,45 @@ async function syncAuraLinkedCounters(data,remaining){
   }
  }
 }
+const activeAuraGM=()=>game.user?.isGM&&(!game.users?.activeGM||game.users.activeGM.id===game.user.id);
+const pendingAuraPayments=new Set();
 export async function updatePersistentAreaTurn(combat){
- if(!game.user?.isGM||!combat?.started)return;
- for(const scene of game.scenes??[]){for(const t of [...(scene.templates?.contents??[])]){
-  const data=t.getFlag(NS,'persistentArea');if(!data||data.combatId!==combat.id)continue;
+ if(!activeAuraGM()||!combat?.started)return;
+ const turn=combat.combatant?.id,round=combat.round;
+ for(const scene of game.scenes??[]){for(const template of [...(scene.templates?.contents??[])]){
+  const t=persistentAuraDocument(template);
+  const data=t.getFlag(NS,'persistentArea');if(!data||data.combatId!==combat.id||
+    (data.universal&&(data.pendingSource||game.users?.activeGM?.id!==game.user.id)))continue;
   const state=auraOwnTurnCount(combat,data);
   if(!state){await finishPersistentArea(t);continue;} // conjurador saiu do combate
-  if(state.elapsed<=0)continue;
+  const casterTurn=combatTurns(combat)[state.index]?.id===turn&&combat.round===round;
+  if(data.sharedSustain&&data.duration!=='rounds'&&!casterTurn)continue;
+  const sustainDue=Boolean(data.sharedSustain&&casterTurn&&
+   ownTurnOrdinal(round,combat.turn,state.index)>ownTurnOrdinal(data.createdRound,data.createdTurn,state.index));
+  if(state.elapsed<=0&&!sustainDue)continue;
   // Use chronological round/turn position, not member.actor identity. Foundry
   // can have a Token actor with a different UUID for the same combatant.
   let elapsed=state.elapsed,seen=!!data.firstOwnStartSeen;
-  if(!seen){seen=true;elapsed-=1;}
+  if(!seen&&elapsed>0){seen=true;elapsed-=1;}
   if(data.duration!=='sustained'&&elapsed>=Number(data.remaining)){await finishPersistentArea(t);continue;}
   const remaining=data.duration==='sustained'?null:Number(data.remaining)-Math.max(0,elapsed);
-  if(data.sharedSustain){
+  if(sustainDue){
+   if(pendingAuraPayments.has(data.castId))continue;
+   pendingAuraPayments.add(data.castId);
+   try{
    const caster=await fromUuid(data.sourceUuid);const costs=caster?sustainCosts(data.sharedSustain,caster):[];
    const totals=new Map();for(const c of costs)totals.set(c.key,(totals.get(c.key)??0)+Number(c.amount));
-   if(!caster||!costs.length||costs.some(c=>!c.key||!Number.isSafeInteger(c.amount)||c.amount<=0)||[...totals].some(([key,value])=>!Number.isFinite(Number(caster.system[key]))||Number(caster.system[key])<value)){
+   if(!activeAuraGM()||combat.combatant?.id!==turn||combat.round!==round)continue;
+   const paid=caster?.getFlag(NS,'universalAuraPayments')?.[data.castId]===round;
+   if(!paid&&(!caster||!costs.length||costs.some(c=>!c.key||!Number.isSafeInteger(c.amount)||c.amount<=0)||[...totals].some(([key,value])=>!Number.isFinite(Number(caster.system[key]))||Number(caster.system[key])<value))){
     await finishPersistentArea(t);continue;
    }
    const old=Object.fromEntries([...totals.keys()].map(key=>[key,Number(caster.system[key])]));
-   try{await caster.update(Object.fromEntries([...totals].map(([key,value])=>[`system.${key}`,old[key]-value])));}
+   const receipt=`flags.${NS}.universalAuraPayments.${data.castId}`;
+   try{if(!paid)await caster.update({...Object.fromEntries([...totals].map(([key,value])=>[`system.${key}`,old[key]-value])),
+       [receipt]:round});}
    catch(error){console.error('Falha no pagamento da sustentação da aura',error);ui.notifications.error('Falha na sustentação da aura; duração não avançada.');continue;}
+   }finally{pendingAuraPayments.delete(data.castId);}
   }
   await t.setFlag(NS,'persistentArea',{...data,firstOwnStartSeen:seen,lastOwnOrdinal:state.now,lastCountedRound:combat.round,remaining});
   if(data.duration!=='sustained'){await syncAuraLinkedCounters(data,remaining);await syncCasterCounter(data,remaining);}
@@ -458,6 +574,17 @@ export async function updatePersistentAreaTurn(combat){
 }
 const safelyReconcile=(template,options={})=>void reconcilePersistentArea(template,options).catch(error=>{console.error('Multiverso | detectar entrada/saída da aura',error);ui.notifications.error('Falha ao atualizar a aura. Confira as fichas antes de continuar.');});
 export function registerPersistentAreas(){
+ const refreshCaster=(document)=>{
+  const sourceUuid=document.getFlag?.(NS,'persistentArea')?.sourceUuid;
+  if(sourceUuid)void fromUuid(sourceUuid).then(actor=>{if(actor?.sheet?.rendered)actor.sheet.render(false);}).catch(console.error);
+ };
+ for(const kind of ['Region','MeasuredTemplate']){
+  Hooks.on('delete'+kind,refreshCaster);
+  Hooks.on('update'+kind,(document,changes)=>{
+   const data=changes?.flags?.[NS]?.persistentArea;
+   if(data&&(Object.hasOwn(data,'remaining')||Object.hasOwn(data,'pendingSource')))refreshCaster(document);
+  });
+ }
  Hooks.on('canvasReady',()=>{
   seedPositions(canvas?.scene,true);
   for(const template of canvas?.scene?.templates?.contents??[])if(template.getFlag(NS,'persistentArea')){
@@ -474,8 +601,8 @@ export function registerPersistentAreas(){
  Hooks.on('preUpdateToken',(doc,change)=>{
   if('x' in (change??{})||'y' in (change??{}))beforeMovement.set(doc.uuid??doc.id,tokenCenter(doc));
  });
- Hooks.on('updateToken',(doc,change)=>{
-  if(!('x' in change||'y' in change||'hidden' in change||'width' in change||'height' in change))return;
+ Hooks.on('updateToken',(doc,change,options,userId)=>{
+  if(!['x','y','hidden','width','height'].some(key=>Object.hasOwn(change??{},key)))return;
   const key=doc.uuid??doc.id;
   const last=beforeMovement.get(key)??lastKnownPositions.get(key)??null;
   const position=movementCentersFromUpdate(doc,change,last);
@@ -483,7 +610,12 @@ export function registerPersistentAreas(){
   // depend on the pre-update hook, which remote clients cannot trigger here.
   lastKnownPositions.set(key,position.to);
   beforeMovement.delete(key);
-  refreshAll(doc.parent,{movement:position.moved?{id:newMovementId(),tokenId:doc.id,from:position.from,to:position.to}:null});
+  const teleport=options?.mvUniversalTeleport===true&&userId===game.users?.activeGM?.id;
+  const modified=options?.modifiedTime;
+  const eventId=!teleport&&options?.mvUniversalSpecialWalk!==true&&Number.isFinite(modified)
+   ?`${doc.uuid}:${modified}:${position.to?.x}:${position.to?.y}`:null;
+  refreshAll(doc.parent,{movement:position.moved?{id:newMovementId(),eventId,tokenId:doc.id,
+    from:teleport?null:position.from,to:position.to}:null});
  });
  // Refreshing a token is NOT a movement. It can happen many times during
  // animations and would reconcile a stale document between entry and exit.
@@ -510,6 +642,7 @@ export function registerPersistentAreas(){
    ui.notifications.warn(`A área pode se mover no máximo ${max} m por rodada.`);
    return false;
   }
+  if(data.followTokenUuid)return false;
   if(!game.combat?.started)return;
   if(max<0)return;
   if(max===0){ui.notifications.warn('Esta área não permite deslocamento.');return false;}
@@ -523,6 +656,7 @@ export function registerPersistentAreas(){
  Hooks.on('updateMeasuredTemplate',(template,changes)=>{
   const data=template.getFlag(NS,'persistentArea');if(!data)return;
   refreshAuraVisual(template);
+  if(data.followTokenUuid&&approvedDestination(template,changes))return;
   if(!game.user?.isGM||!['x','y','direction','distance','width','angle'].some(k=>k in (changes??{})))return;
   const grid=template.parent?.grid;if(!grid)return;
   const approved=approvedAuraMoves.get(moveKey(template));
@@ -536,12 +670,13 @@ export function registerPersistentAreas(){
   void template.setFlag(NS,'persistentArea',{...data,area,lastMoveRound:Number(game.combat?.round??0),roundStartPosition:Number(data.lastMoveRound)===Number(game.combat?.round??0)?data.roundStartPosition:data.area.center}).then(()=>reconcilePersistentArea(template)).catch(e=>console.error('Multiverso | mover aura',e));
  });
  Hooks.on('deleteMeasuredTemplate',template=>{if(relocatingAuraTemplates.has(moveKey(template)))return;if(game.user?.isGM&&template.getFlag(NS,'persistentArea'))void finishPersistentArea(template,{remove:false});});
+ Hooks.on('deleteRegion',region=>{if(region.getFlag(NS,'persistentArea')?.universal)void finishPersistentArea(region,{remove:false});});
  // A conjuror who owns their Actor may delete their own aura marker even if
  // only the GM can modify the scene template. The GM closes the linked area.
  Hooks.on('deleteActiveEffect',effect=>{if(!game.user?.isGM)return;const castId=effect.getFlag(NS,'persistentAreaCastId');if(!castId)return;for(const scene of game.scenes??[])for(const template of scene.templates?.contents??[])if(template.getFlag(NS,'persistentArea')?.castId===castId)void finishPersistentArea(template);});
  const handled=new Map();
  Hooks.on('updateCombat',(combat,changes)=>{
-  if(!game.user?.isGM||(!('turn' in (changes??{}))&&!('round' in (changes??{}))))return;
+  if(!activeAuraGM()||(!('turn' in (changes??{}))&&!('round' in (changes??{}))))return;
   const tick=`${combat.round}:${combat.turn}`;
   if(handled.get(combat.id)===tick)return;handled.set(combat.id,tick);
   void updatePersistentAreaTurn(combat).then(()=>{const scene=canvas?.scene;if(scene)refreshAll(scene,{turnStart:true});}).catch(err=>{console.error('Multiverso | tempo das auras',err);ui.notifications.error('Não foi possível atualizar a duração das auras.');});

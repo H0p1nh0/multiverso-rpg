@@ -3,12 +3,16 @@
 import {rollOriginalResistance} from './resistance-test.mjs';
 import {diagnose} from './native-effects.mjs';
 import {executeExternalAdvanced} from './external-advanced.mjs';
+import {combatCard} from './compact-combat-card.mjs';
 const NS='multiverso-rpg';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const working=new Set();
 function html(s){
  const state=s.status==='done'?'Resistência resolvida e habilidade executada.':s.status==='processing'?'Aplicando o resultado...':s.status==='failed'?'Falha na execução; confira o console.':'Aguardando a resistência do alvo.';
- return `<section class="mv-chat-effect mv-cast-story"><div class="mv-chat-effect-header"><strong>${esc(s.itemName)}</strong><small>${esc(s.casterName)} • Habilidade</small></div><div class="mv-chat-effect-body">${s.description?`<p class="mv-cast-story-description">${esc(s.description)}</p>`:''}<div class="mv-cast-story-targets"><strong>✦ Afetados</strong><div>${esc(s.targetName)}</div></div><p>Resistência: <b>${esc(s.testName)}</b> • DT ${esc(s.dt)}</p>${s.status==='pending'?'<button type="button" data-mv-external-resist>Resistir</button>':''}<small>${state}</small></div></section>`;
+ return combatCard({name:s.itemName,target:s.targetName,description:s.description,footer:
+  `<div class="mv-cast-resistance"><div class="mv-resistance-prompt"><strong class="mv-resistance-label">${esc(s.testName)}</strong>
+  <strong class="mv-resistance-dt">DT ${esc(s.dt)}</strong></div>${s.status==='pending'?
+   '<div class="mv-resistance-actions"><button type="button" data-mv-external-resist>Realizar teste</button></div>':`<small>${state}</small>`}</div>`});
 }
 export async function queueExternalResistance({item,source,target,effects}){
  const testSpecs=[...new Map(effects.filter(e=>e.resistanceActive).map(e=>[`${e.testName}|${e.dt}`,{testName:e.testName,dt:e.dt}])).values()];
@@ -26,8 +30,11 @@ async function resist(message,button){
  const lock=`${message.id}:${game.user.id}`;if(working.has(lock))return;
  working.add(lock);button.disabled=true;
  try{
-  const result=await rollOriginalResistance(actor,s.testName);if(!result)return;
-  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<p><b>${esc(actor.name)}</b> resistiu a <b>${esc(s.itemName)}</b>.</p>`,flags:{[NS]:{externalResistanceReply:{cardId:message.id,targetUuid:actor.uuid,total:Number(result.total),rollMessageId:result.messageId}}}});
+  const result=await rollOriginalResistance(actor,s.testName,null,{silent:true});if(!result)return;
+  const whisper=[...new Set([s.createdBy,...game.users.filter(u=>u.isGM).map(u=>u.id)])];
+  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper,rolls:[result.roll],
+   content:'<div data-mv-hidden-chat-plan>Resultado de resistência</div>',
+   flags:{[NS]:{externalResistanceReply:{cardId:message.id,targetUuid:actor.uuid,total:Number(result.total)}}}});
  }catch(e){console.error('Multiverso | resistência externa no chat',e);ui.notifications.error('Não foi possível registrar a resistência.');}
  finally{working.delete(lock);button.disabled=false;}
 }
@@ -39,7 +46,7 @@ async function processReply(replyMessage){
  const responsible=activeGM?.id??s.createdBy;
  if(game.user.id!==responsible)return;
  const actor=await fromUuid(reply.targetUuid);
- const rollMessage=game.messages.get(reply.rollMessageId);
+ const rollMessage=reply.rollMessageId?game.messages.get(reply.rollMessageId):replyMessage;
  if(!actor||actor.documentName!=='Actor'||(!replyMessage.author?.isGM&&!actor.testUserPermission(replyMessage.author,'OWNER')))return;
  if(replyMessage.speaker?.actor!==actor.id||!rollMessage?.rolls?.length||rollMessage.author?.id!==replyMessage.author.id||rollMessage.speaker?.actor!==actor.id||Number(rollMessage.rolls[0].total)!==Number(reply.total))return;
  const source=await fromUuid(s.casterUuid),item=await fromUuid(s.itemUuid);
@@ -50,7 +57,7 @@ async function processReply(replyMessage){
  if(working.has(key))return;working.add(key);
  try{
   await card.update({[`flags.${NS}.externalResistanceCard.status`]:'processing',content:html({...s,status:'processing'})});
-  const result=await executeExternalAdvanced(item,source,diagnose(item),{targetTokens:[token],resistanceTotals:{[`${s.testName}|${s.dt}`]:Number(reply.total)},reuseMessage:card});
+  const result=await executeExternalAdvanced(item,source,diagnose(item),{targetTokens:[token],resistanceTotals:{[`${s.testName}|${s.dt}`]:Number(reply.total)},resistanceRoll:rollMessage.rolls[0],reuseMessage:card});
   if(!result){await card.update({[`flags.${NS}.externalResistanceCard.status`]:'failed',content:html({...s,status:'failed'})});return;}
   await card.update({[`flags.${NS}.externalResistanceCard.status`]:'done'});
  }catch(e){console.error('Multiverso | aplicar resistência postergada',e);await card.update({[`flags.${NS}.externalResistanceCard.status`]:'failed',content:html({...s,status:'failed'})}).catch(()=>{});}

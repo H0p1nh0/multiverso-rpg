@@ -29,7 +29,7 @@ export async function grantTemporaryPv(actor,amount,sceneId){
   return {before,after:before+value,effect};
 }
 // Executa as atualizações do efeito depois da confirmação; chama-se antes de aplicar dano ao PV.
-export async function applyPvDamage(actor,value){
+export async function applyPvDamage(actor,value,{receipt={}}={}){
   const amount=Math.floor(Number(value));if(!Number.isSafeInteger(amount)||amount<0)throw Error('Dano inválido.');
   const before=current(actor);if(!Number.isFinite(before))throw Error('PV inválido.');
   let remaining=amount,absorbed=0;
@@ -40,7 +40,7 @@ export async function applyPvDamage(actor,value){
     if(next===0)await e.delete({[INTERNAL]:true});
     else await e.update({name:`PV Temporário (${next}/${f.max})`,[`flags.${NS}.${FLAG}.remaining`]:next},{[INTERNAL]:true});
   }
-  const after=Math.max(0,before-amount);await actor.update({'system.pv_atual':after});
+  const after=Math.max(0,before-amount);await actor.update({'system.pv_atual':after,...receipt});
   return {before,after,absorbed};
 }
 const processing=new Set();

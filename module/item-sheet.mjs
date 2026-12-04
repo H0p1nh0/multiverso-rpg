@@ -1,3 +1,4 @@
+import {universalActivationSummary,renderActivationSummary} from './universal-summary.mjs';
 import {openItemMotorWindow} from './item-motor-window.mjs';
 import {getOrCreateItemSource,sourceForItem} from './item-effect-links.mjs';
 import {sourceForTrait,getOrCreateTraitSource,TRAIT_TYPES} from './trait-effect-links.mjs';
@@ -42,6 +43,12 @@ export class MultiversoItemSheet extends HandlebarsApplicationMixin(ItemSheetV2)
   }
   _onRender(context, options) {
     super._onRender(context, options);
+    const refreshUniversalSummary=()=>{
+      const mount=this.element.querySelector('[data-mv-item-universal-summary]');
+      if(mount)mount.innerHTML=renderActivationSummary(universalActivationSummary(this.item)??
+        universalActivationSummary(sourceForItem(this.item)??sourceForTrait(this.item)));
+    };
+    refreshUniversalSummary();
     const categorySelect=this.element.querySelector('select[name="system.categoria"]');
     if(categorySelect){
       const value=String(this.item.system?.categoria??'');
@@ -62,6 +69,7 @@ export class MultiversoItemSheet extends HandlebarsApplicationMixin(ItemSheetV2)
       let request=0;
       const showPage=(tab)=>{
         this._mvItemTab=tab;
+        if(tab==='descricao')refreshUniversalSummary();
         tabs.forEach(button=>{const active=button.dataset.mvItemTab===tab;button.classList.toggle('is-active',active);button.setAttribute('aria-selected',String(active));});
         pages.forEach(page=>page.hidden=page.dataset.mvItemPage!==tab);
       };
@@ -153,6 +161,7 @@ export class MultiversoItemSheet extends HandlebarsApplicationMixin(ItemSheetV2)
           }
           for(const page of pages)page.hidden=page.dataset.mvTraitPage!==tab;
           if(tab==='efeitos')void loadSource();
+          else refreshUniversalSummary();
         });
       }
       if(uiState.tab==='efeitos'){

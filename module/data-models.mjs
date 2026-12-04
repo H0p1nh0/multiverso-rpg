@@ -7,7 +7,7 @@ export class PersonagemData extends foundry.abstract.TypeDataModel {
     if(!actor?.items)return;
     const bonuses=passiveAttributeBonuses(actor);
     for(const [key,bonus] of Object.entries(bonuses)) {
-      const base=Number(this._source?.[key]??0);
+      const base=Number(this[key]??0);
       if(Number.isFinite(base))this[key]=base+bonus;
     }
   }

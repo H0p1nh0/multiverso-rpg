@@ -1,4 +1,8 @@
+import {itemDamageOrigin} from './damage-profile.mjs';
 import {queueOpenEffect} from './open-effect-chat.mjs';
+import {startBleedingAction} from './bleeding-condition.mjs';
+import {universalAbilityOf} from './universal-effects.mjs';
+import {runUniversalAbility} from './universal-runtime.mjs';
 import {VALUE_KINDS,conditionDamageBonus} from "./condition-mechanics.mjs";
 import {reactionActivity,reactionStatus,spendReaction,refundReaction} from './reaction-combat.mjs';
 import {activityOf,actionStatus,beginAbilityAction,finishAbilityAction,isActionBlocked} from './action-economy.mjs';
@@ -28,6 +32,7 @@ import {availableFluxes,fluxById,fluxByName,parseFluxExpression,fluxExpressionEr
 import {usageStatus,takeUsage,restoreUsage} from './skill-uses.mjs';
 import {rollOriginalResistance} from './resistance-test.mjs';
 import {createOpposedCard} from './opposed-chat.mjs';
+import {combatRolls,serializeCombatRoll} from './compact-combat-card.mjs';
 import {applyResourceOperation,isSpecialResourceOperation,verifySpecialResourceOperation} from './special-math.mjs';
 const MAX = 5;
 const ENGINE_VERSION = '0.1.49';
@@ -371,13 +376,16 @@ async function rollCasterOnly(item,actor){
   const roll=await rollOriginalResistance(actor,skill,null,{silent:true});
   if(!roll)return null;
   const dt=raw?Number(raw):null;
-  results.push({slot,skill,total:Number(roll.total),dt,success:dt===null?null:Number(roll.total)>=dt,diceHTML:await roll.roll.render()});
+  results.push({slot,skill,total:Number(roll.total),dt,success:dt===null?null:Number(roll.total)>=dt,roll:roll.roll});
  }
  return results;
 }
+function casterTestResults(tests){
+ return tests.map(t=>({label:t.skill+(t.dt===null?'':` · DT ${t.dt} · ${t.success?'Sucesso':'Falha'}`),roll:t.roll,total:t.total}));
+}
 function casterTestHTML(tests){
  if(!tests?.length)return '';
- return `<section class="mv-caster-result"><h4>Teste do Conjurador</h4>${tests.map(t=>`<div class="mv-caster-result-row"><strong>${esc(t.skill)}</strong><div class="mv-caster-dice">${t.diceHTML??`<b>${t.total}</b>`}</div>${t.dt!==null?`<span>DT ${t.dt} • ${t.success?'Sucesso':'Falha'}</span>`:''}</div>`).join('')}</section>`;
+ return `<section class="mv-caster-result" data-mv-no-apply><h4>Teste do Conjurador</h4>${combatRolls(casterTestResults(tests))}</section>`;
 }
 async function executeDescriptiveAbility(item,actor){
  const count=slotCount(item);
@@ -396,7 +404,7 @@ async function executeDescriptiveAbility(item,actor){
  const casterTests=await rollCasterOnly(item,actor);
  if(casterTests===null)return false;
  if(casterTests.some(test=>test.success===false)){
-   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-ability-descriptive"><h3>${esc(item.name)}</h3>${casterTestHTML(casterTests)}<p>Teste falhou. Efeito não executado; custo e ação preservados.</p></section>`});
+   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),rolls:casterTests.map(test=>test.roll),content:`<section class="mv-ability-descriptive"><h3>${esc(item.name)}</h3>${casterTestHTML(casterTests)}<p>Teste falhou. Efeito não executado; custo e ação preservados.</p></section>`});
    return false;
  }
  const patch={};
@@ -422,9 +430,9 @@ async function executeDescriptiveAbility(item,actor){
  // A rolagem do conjurador ocorre uma única vez; o defensor rola ao clicar no card.
  const opposedRolls=[];
  for(const config of opposedConfig){
-   const roll=await rollOriginalResistance(actor,config.own);
+   const roll=await rollOriginalResistance(actor,config.own,null,{silent:true});
    if(!roll)return false;
-   opposedRolls.push({...config,total:Number(roll.total),rolledMessageId:roll.messageId});
+   opposedRolls.push({...config,total:Number(roll.total),serialized:serializeCombatRoll(roll.roll),formula:roll.roll.formula});
  }
  const description=String(props[item.type==='tecnica'?'descricaotecnica':'descricaoskill']??item.system?.descricao??'');
  const activity=activityOf(item);
@@ -434,7 +442,7 @@ async function executeDescriptiveAbility(item,actor){
  try{
   if(Object.keys(patch).length)await actor.update(patch);
   if(opposedRolls.length)await createOpposedCard({actor,item,content,rolls:opposedRolls});
-  else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content});
+  else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content,rolls:casterTests.map(test=>test.roll)});
  }catch(error){
   console.error('Multiverso | uso descritivo',error);
   if(Object.keys(patch).length){
@@ -499,7 +507,7 @@ async function executeNativeEffectInternal(item,onlySlots=null){
   const casterTests=await rollCasterOnly(item,actor);
   if(casterTests===null)return false;
   if(casterTests.some(test=>test.success===false)){
-    await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:`<section class="mv-ability-descriptive"><h3>${esc(item.name)}</h3>${casterTestHTML(casterTests)}<p>Teste falhou. Efeito não executado; custo e ação preservados.</p></section>`});
+    await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),rolls:casterTests.map(test=>test.roll),content:`<section class="mv-ability-descriptive"><h3>${esc(item.name)}</h3>${casterTestHTML(casterTests)}<p>Teste falhou. Efeito não executado; custo e ação preservados.</p></section>`});
     ui.notifications.info('Teste do conjurador falhou. Efeito não executado; custo e ação preservados.');return false;
   }
   if(Array.from({length:slotCount(item)},(_,i)=>i+1).some(i=>valueFor(item,'resistenciaativa',i)==='oposto')){
@@ -707,7 +715,7 @@ async function executeNativeEffectInternal(item,onlySlots=null){
     if(e.type==='cura')delta=Math.abs(delta);
     if(e.type==='dano'){
       const amount=Math.max(0,Math.floor(Math.abs(delta)+conditionDamageBonus(actor,{direction:'caused'})));
-      if(amount>0)manualDamage.push(manualDamageEntry({actor,effect:`${item.name} • Efeito ${e.index}`,amount,formula:e.diceFormula||`${e.value} (fixo)`,damageType:e.chosenDamageType||valueFor(item,'tipodano',e.index),roll:effectRolls.get(e.index),index:e.index}));
+      if(amount>0)manualDamage.push(manualDamageEntry({actor,effect:`${item.name} • Efeito ${e.index}`,amount,formula:e.diceFormula||`${e.value} (fixo)`,damageType:e.chosenDamageType||valueFor(item,'tipodano',e.index),damageOrigin:itemDamageOrigin(item),legacyTypeOnly:true,roll:effectRolls.get(e.index),index:e.index}));
       chainResult.set(e.index,amount>0&&Number(after[key])>0);
       continue; // Nunca descontar PV por dano antes do botão direito.
     }
@@ -719,9 +727,8 @@ async function executeNativeEffectInternal(item,onlySlots=null){
   const instantTestEffects=actuallyExecuted.filter(e=>e.cadence==='once'&&e.type==='teste'&&['vantagem','desvantagem'].includes(e.op)).map(e=>({mode:e.op,scope:e.attributeKey,uses:'once',name:String(item.system.props?.[`mvEffectTitle${e.index}`]??'').trim()||item.name}));
   try {timedEntries=planTrackedEntries({actor,item,effects:actuallyExecuted});}
   catch(error){ui.notifications.warn(error.message);return false;}
-  const lines=fluxes.filter(f=>before[f.key]!==after[f.key]).map(f=>`${f.label}: ${before[f.key]} → ${after[f.key]}`);
   const effectLabel=index=>String(item.system.props?.[`mvEffectTitle${index}`]??'').trim()||`Efeito ${index}`;
-  const formulaLines=actuallyExecuted.map(e=>{
+  const formulaLines=actuallyExecuted.filter(e=>!['recurso','cura','dano'].includes(e.type)).map(e=>{
     const text=e.type==='teste'&&['vantagem','desvantagem'].includes(e.op)?`${e.op==='vantagem'?'Vantagem':'Desvantagem'} no próximo teste de ${valueFor(item,'alvo',e.index)}${e.cadence==='maintained'?' durante a duração':''}`:e.protection?
       `${({resistencia:'Resistência',vulnerabilidade:'Vulnerabilidade',imunidade:'Imunidade'})[e.protection.natureza]||'Proteção'} contra ${e.protection.tipoDano}${e.protection.natureza==='resistencia'?` (reduz ${e.protection.valor} de dano)`:''}`:
       e.type==='condicao'?'Condição: '+e.conditionName+(e.conditionMechanics?.length?' · '+e.conditionMechanics.map(m=>`${m.name} ${m.delta>=0?'+':''}${m.delta}${m.rollDetail?' ('+m.rollDetail+')':''}`).join(' · '):' · apenas marcador narrativo'):
@@ -729,7 +736,6 @@ async function executeNativeEffectInternal(item,onlySlots=null){
     const cadence=e.cadence==='periodic'?' · Periódico: aplica agora e repete no próximo turno do alvo':e.cadence==='maintained'?(e.protection?' · Proteção ativa até expirar':e.type==='condicao'?' · Condição até expirar':' · Bônus contínuo até expirar'):' · Aplicação única';
     return `${effectLabel(e.index)}: ${text}${e.duration?.kind!=='unspecified'?` · Duração: ${e.duration.label}`:''}${cadence}`;
   });
-  for(const test of casterTests)formulaLines.unshift(`Teste do Conjurador • ${test.skill}: ${test.total}${test.dt!==null?` / DT ${test.dt} (${test.success?'Sucesso':'Falha'})`:' • Resultado para o mestre decidir'}`);
   for(const index of disabled)formulaLines.push(`Efeito ${index}: não executado por condição/encadeamento.`);
   // Custos são privados e não entram nas linhas do card.
   if(chosenExtras.length){
@@ -750,7 +756,7 @@ async function executeNativeEffectInternal(item,onlySlots=null){
     const autoApplySelf=actuallyExecuted.length>0 && actuallyExecuted.every(e=>e.receiver==='proprio'&&(e.fixedValue||e.type==='dano'))
       && (completedRolls.length===0||actuallyExecuted.every(e=>e.type==='dano'));
     // A vantagem de uso único é aplicada após a confirmação, sem nova janela obrigatória.
-    const card=await createEffectChatCard({actor,item,before,after,formulas:formulaLines,resistances:resistanceLines,rolls:completedRolls,requiredCosts:costs.map(c=>({key:fluxById(actor,c.resource).key,amount:c.amount,atCreation:before[fluxById(actor,c.resource).key],resource:c.resource,label:fluxById(actor,c.resource).label})),timedEntries,instantTestEffects,autoApplySelf,manualDamageEntries:manualDamage});
+    const card=await createEffectChatCard({actor,item,before,after,formulas:formulaLines,resistances:resistanceLines,rolls:completedRolls,testResults:casterTestResults(casterTests),requiredCosts:costs.map(c=>({key:fluxById(actor,c.resource).key,amount:c.amount,atCreation:before[fluxById(actor,c.resource).key],resource:c.resource,label:fluxById(actor,c.resource).label})),timedEntries,instantTestEffects,autoApplySelf,manualDamageEntries:manualDamage});
     if(card&&!autoApplySelf)ui.notifications.info('Rolagem publicada no chat. Use “Aplicar efeito” no card quando necessário.');
     return !!card;
   }catch(error){
@@ -764,7 +770,9 @@ async function executeNativeEffectInternal(item,onlySlots=null){
 // A reserva é criada antes da ativação para evitar publicação/efeitos sem a reação paga.
 // Se o jogador cancelar a configuração, a confirmação ou ocorrer uma falha, ela volta.
 const reactionActivationLocks=new Set();
-export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=null}={}){
+export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=null,partySupport=false,activationId=null}={}){
+ if(universalAbilityOf(item))return runUniversalAbility(item,{skipAction,onlySlots,partySupport,activationId});
+ if(partySupport&&!await startBleedingAction(item.parent))return false;
  if(skipAction)return executeNativeEffectInternal(item,onlySlots); // Gatilho de um item já resolveu a própria economia de ações.
  const actor=item?.parent;
  const isolated=Array.isArray(onlySlots)&&onlySlots.length===1?onlySlots[0]:null;
@@ -776,17 +784,18 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
   ui.notifications.warn('Uma condição ativa impede esta ação. Encerre a condição ou escolha uma ação permitida.');return false;
  }
  if(activity!=='reacao'){
-  if(!activity)return executeNativeEffectInternal(item,onlySlots); // Skills antigas sem classificação
+  if(!activity)return await startBleedingAction(actor)&&executeNativeEffectInternal(item,onlySlots); // Skills antigas sem classificação
   const attempt=beginAbilityAction(actor,activity);
   if(!attempt.ok){ui.notifications.warn(attempt.reason);return false;}
   let result=false;
   try{
+   if(!await startBleedingAction(actor))return false;
    result=await executeNativeEffectInternal(item,onlySlots);
    return result;
   }finally{
    // O débito acontece APENAS após a ativação bem-sucedida.
    // Cancelar qualquer um dos diálogos não toca na flag do personagem.
-   const done=await finishAbilityAction(actor,attempt,{success:result});
+   const done=await finishAbilityAction(actor,attempt,{success:result,bleedingHandled:true});
    if(result&&!done.ok){
     ui.notifications.error(`O efeito foi executado, mas a ação não foi contabilizada: ${done.reason}`);
     console.error('Multiverso | falha no registro final da ação',done);
@@ -796,7 +805,7 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
 
  // Fora de combate, preservar o comportamento antigo: não limitar reações.
  const combat=game.combat;
- if(!combat?.started)return executeNativeEffectInternal(item,onlySlots);
+ if(!combat?.started)return await startBleedingAction(actor)&&executeNativeEffectInternal(item,onlySlots);
  const key=actor?.uuid??actor?.id??'';
  if(!key||reactionActivationLocks.has(key)){
   ui.notifications.warn('Já existe uma ativação de reação em andamento para este personagem.');
@@ -811,6 +820,7 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
  reactionActivationLocks.add(key);
  let receipt=null;
  try{
+  if(!await startBleedingAction(actor))return false;
   receipt=await spendReaction(actor,{combat});
   if(!receipt.ok){ui.notifications.warn('Não foi possível reservar a Reação. Nenhum efeito foi ativado.');return false;}
   const result=await executeNativeEffectInternal(item,onlySlots);

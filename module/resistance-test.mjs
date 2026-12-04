@@ -1,4 +1,5 @@
 import {conditionTestModifiers,consumeConditionTestModifiers} from './condition-mechanics.mjs';
+import {debilitatedDefensePenalty} from './bleeding-condition.mjs';
 import {passiveTests} from './passive-bonuses.mjs';
 import {resolveTestKey} from './pericia-fields.mjs';
 import {resolveTestMarks} from './test-marks.mjs';
@@ -46,11 +47,12 @@ export function rollChoicesFromAbilities(actor,testKey){
  return choices;
 }
 
-export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=false}={}){
+export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=false,withoutConsumption=false,attackAdvantage=false,counterattack=false,attackAdjustment=0,messageFlags=null,decision=null}={}){
   const props=actor.system?.props??actor.system??{};
   const keys=Object.keys(props);
   const input=normalize(name);
-  const key=(forcedKey&&keys.includes(forcedKey)?forcedKey:null)||keys.find(k=>normalize(k)===input)||keys.find(k=>normalize(k.replace(/numero$/i,''))===input)||({resistencia:'resistencianumero',forca:'forcanumero',agilidade:'agilidadenumero',inteligencia:'inteligencianumero',carisma:'carismanumero',percepcao:'percepcaonumero'}[input]);
+  const canonical=resolveTestKey(name);
+  const key=(forcedKey&&keys.includes(forcedKey)?forcedKey:null)||(canonical&&keys.includes(canonical)?canonical:null)||keys.find(k=>normalize(k)===input)||keys.find(k=>normalize(k.replace(/numero$/i,''))===input)||({resistencia:'resistencianumero',forca:'forcanumero',agilidade:'agilidadenumero',inteligencia:'inteligencianumero',carisma:'carismanumero',percepcao:'percepcaonumero'}[input]);
   if(!key || !(key in props)){ui.notifications.error(`Teste "${name}" não encontrado na ficha de ${actor.name}.`);return null;}
   const base=num(props[key]);const baseLimitada=actor.type==='npc'?base:Math.min(base,15);
   const prof=[1,2,3].filter(n=>active(props[`${key}_prof${n}`])).length;
@@ -60,10 +62,15 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   const native=passiveTests(actor,name);
   if(native.errors.length){ui.notifications.error(native.errors.join(' '));return null;}
   const sources=[...(passive.fontes??[]),...(passive.modificadores??[]),...native.fixed,...native.optional];
+  if(attackAdvantage)sources.push({tipo:'vantagem',item:'Reforço do ataque',definicao:'fixo'});
+  if(Number.isSafeInteger(attackAdjustment)&&attackAdjustment)
+    sources.push({tipo:attackAdjustment>0?'bonus':'penalidade',item:'Vínculo entre criaturas',formula:String(Math.abs(attackAdjustment)),definicao:'fixo'});
+  const defensePenalty=counterattack?debilitatedDefensePenalty(actor):0;
+  if(defensePenalty)sources.push({tipo:'penalidade',item:'Debilitado',formula:String(defensePenalty),definicao:'fixo'});
   // Efeitos temporários e condições participam da MESMA lista de escolhas
   // usada há tempos por itens e passivos. Uso único deve ser opt-in.
   const conditions=conditionTestModifiers(actor,key);
-  const conditionSources=conditions.map(m=>({tipo:m.mode,item:m.name,formula:'',
+  const conditionSources=conditions.map(m=>({tipo:m.mode,item:m.name,formula:m.formula??'',
     definicao:m.uses==='once'?'escolhido':'fixo',conditionModifier:m,alreadyActivated:true,originAbilityUuid:m.effect?.getFlag?.('multiverso-rpg','sourceUuid')??''}));
   sources.push(...conditionSources);
   // Uma vantagem ainda não ativada aparece diretamente como escolha no teste.
@@ -71,7 +78,7 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   const activeOrigins=new Set(conditionSources.map(s=>s.originAbilityUuid).filter(Boolean));
   sources.push(...rollChoicesFromAbilities(actor,key).filter(s=>!activeOrigins.has(s.originAbilityUuid)));
   const fixed=sources.filter(s=>String(s.definicao??'fixo')!=='escolhido'&&!s.escolhidoAoUsar);
-  const optional=sources.filter(s=>!fixed.includes(s));
+  const optional=withoutConsumption?[]:sources.filter(s=>!fixed.includes(s));
   const marks=resolveTestMarks(prof,impasse);
   const id='mv-res-'+foundry.utils.randomID();
   const labelFor=s=>{const kind=normalize(s.tipo);const type={vantagem:'Vantagem',desvantagem:'Desvantagem',bonus:'Bônus',penalidade:'Penalidade'}[kind]??String(s.tipo??'Efeito');
@@ -145,7 +152,7 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
     const mode=advantage&&disadvantage?'normal':advantage?'vantagem':disadvantage?'desvantagem':'normal';
     return {mode,advantage,disadvantage,die:mode==='vantagem'?'2d20kh1':mode==='desvantagem'?'2d20kl1':'1d20'};
   };
-  const answer=await foundry.applications.api.DialogV2.wait({
+  const answer=decision&&withoutConsumption?{modo:decision.mode,extra:decision.bonus,selected:[]}:await foundry.applications.api.DialogV2.wait({
     window:{title:`Teste de ${name} — Multiverso`,resizable:false},content,
     buttons:[{action:'cancel',label:'Cancelar'},{action:'roll',label:'Rolar',default:true,callback:(_event,_button,dialog)=>{
       const el=dialog.element.querySelector(`#${id}`);
@@ -197,14 +204,22 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   if(extra!=='0')terms.push(`(${extra})`);
   for(const s of selected){const t=normalize(s.tipo);if(!['bonus','penalidade'].includes(t))continue;const raw=String(s.formula??'').trim();if(!raw)continue;terms.push(t==='penalidade'?`- abs(${raw})`:`(${raw})`);}
   const formula=terms.join(' + ');
+  const automatic=selected.filter(source=>['bonus','penalidade','vantagem','desvantagem'].includes(normalize(source.tipo)))
+    .map(source=>{
+      const kind=normalize(source.tipo),value=String(source.formula??'').trim();
+      return [kind==='penalidade'?'−'+value:kind==='bonus'?'+'+value:kind,source.item].filter(Boolean).join(' · ');
+    });
+  const flavor='<strong>Teste de '+esc(name)+'</strong> ('+esc(mode)+')'+
+    (automatic.length?'<p>Modificadores automáticos: '+esc(automatic.join(', '))+'</p>':'')+
+    (extra!=='0'?'<p>Ajuste manual: '+esc(extra)+'</p>':'');
   let roll,rolledMessage;
   try{
     roll=new Roll(formula,actor.getRollData?.()??{});await roll.evaluate();
-    rolledMessage=silent?null:await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),flavor:`<strong>Teste de ${esc(name)}</strong> (${mode==='normal'?'Normal':mode==='vantagem'?'Vantagem':'Desvantagem'})`},{rollMode:CONST.DICE_ROLL_MODES.PUBLIC});
+    rolledMessage=silent?null:await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),...(messageFlags?{flags:messageFlags}:{}),flavor},{rollMode:CONST.DICE_ROLL_MODES.PUBLIC});
   }catch(error){await refund();throw error;}
   // Não consumir a vantagem que ficou desmarcada. O efeito permanece
   // disponível para a próxima rolagem compatível.
-  const consumedConditions=selected.map(s=>s.conditionModifier).filter(Boolean);
+  const consumedConditions=withoutConsumption?[]:selected.map(s=>s.conditionModifier).filter(Boolean);
   if(consumedConditions.length){try{await consumeConditionTestModifiers(consumedConditions);}catch(error){console.error('Multiverso | Falha ao consumir condição de teste',error);ui.notifications.warn('Rolagem concluída, mas não foi possível consumir a condição; avise ao mestre.');}}
   return {total:Number(roll.total),roll,messageId:rolledMessage?.id};
 }

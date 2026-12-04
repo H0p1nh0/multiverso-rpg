@@ -16,4 +16,8 @@ export function resolvePericiaKey(name){
  if(!v)return null;
  return SKILLS.find(([key,label])=>normalize(key)===v||normalize(key.replace(/numero$/,''))===v||normalize(label)===v)?.[0]??null;
 }
+export function testLabel(name){
+ const key=resolveTestKey(name);
+ return ATTR_TESTS.find(([id])=>id===key)?.[1]??SKILLS.find(([id])=>id===key)?.[1]??name;
+}
 export const availablePericias=()=>SKILLS.map(([key,label])=>({key,label}));
