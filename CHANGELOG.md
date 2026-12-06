@@ -1,15 +1,27 @@
 # Changelog
 
-## 1.1.1 — em desenvolvimento
+## 1.1.1 — 2026-12-06
 
-- Abas centralizadas independentemente do cadeado e indicadores baseados na disponibilidade real das ações.
-- Testes encadeados com DT escolhida pelo mestre e decisões privadas em etapas distintas.
-- Janela privada para interromper uma conjuração hostil antes de aplicar seus efeitos.
+### Fichas e usabilidade
 
-- Ajuste do enquadramento do retrato da ficha de personagem, com arraste, zoom, prévia e restauração.
-- Memória de abas por usuário e Actor, incluindo categorias e detalhes de habilidades e as abas disponíveis da ficha de NPC.
-- Ordenação manual de Skills e Técnicas dentro da categoria, por arraste ou pelas setas com Alt.
-- Modo de jogo com proteção contra alterações estruturais e um cadeado para alternar para o modo de edição da ficha de personagem. Os Fluxos atuais e os controles de sessão continuam disponíveis.
+- Posicionamento e zoom do retrato, com prévia e restauração.
+- Memória de abas por usuário e ficha. Reordenação de Skills e Técnicas por arraste ou com Alt e as setas.
+- Cadeado para a edição estrutural da ficha, navegação centralizada e indicadores de ação coerentes com a economia de combate.
+- Janela privada de reação com identificação da conjuração, perícias contestadas, regra de desempate e custo da Reação.
+
+### Motor Universal e combate
+
+- Modificadores de kits selecionáveis em cada teste, com suporte a opções independentes no mesmo kit.
+- Testes encadeados com DT definida pelo mestre e escolhas privadas de acordo com o resultado.
+- Interrupção de magias antes da aplicação dos efeitos, com filtros de disposição, alcance, natureza da ativação e disponibilidade da Reação. Funciona em combates globais e vinculados à cena.
+- Quando uma magia é anulada, o conjurador paga a ação e os recursos comprometidos. A conjuração prossegue quando o jogador ignora a oferta ou perde a disputa.
+- Nomenclatura **Descanso Intensivo** e uso da recuperação nativa de Fluxos Extras quando a ficha está configurada para esse descanso.
+
+### Limitações conhecidas
+
+- A interrupção automática depende de tokens em uma cena de combate e da identificação da habilidade como magia. Para cadastros sem origem mágica explícita, configure **Natureza da ativação → Magia**. Habilidades Friendly e criaturas com disposição neutra ficam fora da oferta automática.
+- O mestre ativo inicia as etapas que exigem DT do mestre, administra limites narrativos e entrega informações reservadas. Os efeitos residuais de uma anulação parcial são resolvidos pelo mestre.
+- Nas rotas legadas, avançar o turno entre a aplicação do efeito e a gravação final da ação pode impedir o registro da ação anterior.
 
 ## 1.1.0 — 2026-12-04
 

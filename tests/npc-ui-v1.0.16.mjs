@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';import path from 'node:path';
 const dir=path.resolve(import.meta.dirname,'..');const read=f=>fs.readFileSync(path.join(dir,f),'utf8');
 const manifest=JSON.parse(read('system.json'));const sheet=read('module/npc-sheet.mjs');const html=read('templates/npc.hbs');const css=read('styles/npc-v1.0.18.css');
-assert.ok(['1.0.16','1.0.17','1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev'].includes(manifest.version));assert.ok(manifest.styles.includes('styles/npc-v1.0.18.css'));
+assert.ok(['1.0.16','1.0.17','1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev','1.1.1'].includes(manifest.version));assert.ok(manifest.styles.includes('styles/npc-v1.0.18.css'));
 assert.ok(sheet.includes("const NPC_STYLE_URL='systems/multiverso-rpg/styles/npc-v1.0.18.css?v=1.0.18'"));
 assert.ok(html.includes('data-npc-tab="relacionamentos"'));assert.ok(html.includes('data-npc-panel="relacionamentos"'));
 assert.ok(html.indexOf('data-npc-tab="combate"')<html.indexOf('data-npc-tab="relacionamentos"'));

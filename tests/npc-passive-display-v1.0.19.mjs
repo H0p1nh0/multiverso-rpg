@@ -42,5 +42,5 @@ assert.ok(tpl.includes('<b>{{finalSigned}}</b>'),'a aba Combate usa total com pa
 assert.ok(tpl.includes('<strong>{{signed}}</strong>'),'o editor mostra o valor-base');
 assert.ok(!read('module/npc-rules.mjs').includes('npcFixedTestDisplay'),'a base nao incorpora o passivo');
 assert.ok(!read('module/resistance-test.mjs').includes('npcFixedTestDisplay'),'motor de rolagens inalterado');
-assert.ok(['1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev'].includes(JSON.parse(read('system.json')).version));
+assert.ok(['1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev','1.1.1'].includes(JSON.parse(read('system.json')).version));
 console.log('OK: v1.0.19 — +3 base +2 passivo => +5 exibido, sem alterar a rolagem');

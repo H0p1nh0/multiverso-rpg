@@ -22,6 +22,13 @@ Para cadastrar um efeito, abra a aba **Efeitos** de uma habilidade e escolha **C
 
 ![Janela de exemplo com a prévia de um efeito de dano no modo Simples](docs/editor-de-efeitos.png)
 
+## Novidades da versão 1.1.1
+
+- Ajuste de posição e zoom do retrato, memória das abas por usuário e ficha, reordenação de Skills e Técnicas e cadeado de edição. A barra de navegação fica centralizada e os indicadores de combate refletem a disponibilidade das ações.
+- Modificadores opcionais de kits, testes encadeados com DT definida pelo mestre e escolhas privadas condicionadas ao resultado.
+- Janelas privadas para reações a conjurações elegíveis. O sistema verifica oposição, alcance, disponibilidade de Reação e a natureza da habilidade em combates globais ou vinculados à cena. A janela identifica a magia, apresenta a disputa e mostra o custo da reação.
+- **Descanso Intensivo** é a nomenclatura do descanso completo. O Fluxo Extra da ficha pode ser configurado para recuperar nesse descanso.
+
 ## Instalação
 
 1. No Setup do Foundry, abra **Game Systems → Install System**.
@@ -36,7 +43,7 @@ https://github.com/H0p1nh0/multiverso-rpg/releases/latest/download/system.json
 
 ## Atualização e compatibilidade
 
-A versão 1.1.0 é destinada ao Foundry VTT **14** e foi verificada no **Build 369**. O identificador de instalação é `multiverso-rpg`.
+A versão 1.1.1 é destinada ao Foundry VTT **14** e foi verificada no **Build 369**. O identificador de instalação é `multiverso-rpg`.
 
 Antes de atualizar, faça backup dos dados do mundo pelo Setup e conserve o pacote da versão anterior. Em **Game Systems**, procure **Multiverso RPG** e verifique a atualização. Para uma instalação manual anterior, use o manifesto acima para receber atualizações pelo canal oficial. Confira uma cópia do mundo antes da primeira sessão.
 

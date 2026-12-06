@@ -8,7 +8,7 @@ const manifest=JSON.parse(read('system.json'));
 const inventory=read('module/inventory-ui.mjs');
 const sheet=read('module/npc-sheet.mjs');
 const css=read('styles/npc-v1.0.18.css');
-assert.ok(['1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev'].includes(manifest.version));
+assert.ok(['1.0.18','1.0.19','1.0.20','1.1.0-dev','1.1.0','1.1.1-dev','1.1.1'].includes(manifest.version));
 assert.ok(manifest.styles.includes('styles/npc-v1.0.18.css'));
 assert.ok(sheet.includes("npc-v1.0.18.css?v=1.0.18"));
 assert.ok(sheet.includes("link.dataset.mvNpcStyle='1.0.18'"));
