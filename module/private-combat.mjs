@@ -1,3 +1,4 @@
+import {reactionOfferMarkup} from './private-reaction-prompt.mjs';
 import {combatTick} from './action-economy.mjs';
 
 const scope='multiverso-rpg',masterFlag='privateCombatJob',participantFlag='privateCombatView',keyFlag='privateCombatPublicKey';
@@ -294,9 +295,9 @@ async function resume(){
     }
     for(const entry of game.journal)if(viewMeta(entry))void display(entry);
 }
-export async function requestPrivateChoice(key,actor,{title,reason,choices,timeout=90000,forceGM=false}){
+export async function requestPrivateChoice(key,actor,{title,reason,choices,timeout=90000,forceGM=false,reaction=null}){
     const job=await createPrivateCombat('choice','choice:'+key,actor,{choices:choices.map(option=>option.id)},
-        {title,reason,choices},{onlineOnly:true,forceGM,expires:Date.now()+timeout});
+        {title,reason,choices,...(reaction?{reaction}:{})},{onlineOnly:true,forceGM,expires:Date.now()+timeout});
     const result=await waitPrivateCombat(job,{timeout});
     return result?.choice??null;
 }
@@ -314,8 +315,11 @@ export async function waitPrivateCombatDialog(expires,options){
 export function registerPrivateCombat(){
     CONFIG.queries[queryName]=receiveLiveDecision;
     registerPrivateCombatType('choice',{
-        render:view=>waitPrivateCombatDialog(view.expires,{window:{title:view.title},content:
-            view.type==='reaction-choice'?`<div class="mv-private-prompt"><p>${escape(view.reason)}</p></div>`:`<p>${escape(view.reason)}</p>`,
+        render:view=>waitPrivateCombatDialog(view.expires,{
+            window:view.reaction?{title:'Reação disponível',icon:'fa-solid fa-bolt'}:{title:view.title},
+            ...(view.reaction?{position:{width:Math.min(460,globalThis.innerWidth-24)}}:{}),
+            content:view.reaction?reactionOfferMarkup(view.title,view.reaction):
+                view.type==='reaction-choice'?`<div class="mv-private-prompt"><p>${escape(view.reason)}</p></div>`:`<p>${escape(view.reason)}</p>`,
             buttons:view.choices.map(option=>({action:'option-'+option.id,label:escape(option.label),callback:()=>({choice:option.id})})),rejectClose:false}),
         settle:(def,answer)=>def.expires>Date.now()&&def.data.choices.includes(answer.choice)?{choice:answer.choice}:null
     });

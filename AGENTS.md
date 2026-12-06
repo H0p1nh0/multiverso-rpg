@@ -11,6 +11,8 @@
 - Confira a interface no Foundry em sua largura real e em larguras reduzidas. Inspecione capturas de tela, incluindo textos longos, números grandes e conteúdo expandido, antes de concluir mudanças visuais.
 - Reutilize os renderers, os controles e os estilos aprovados. Valide pela interface real os estados abertos e fechados, os casos extremos e a legibilidade. Resolva os problemas observados antes da entrega e execute a homologação repetitiva no ambiente isolado.
 
+- Em ofertas privadas de reação, apresente a reação e quem pode usá-la primeiro. Identifique o evento, mostre os testes contestados lado a lado quando houver espaço e informe a regra de empate, a consequência e o custo real. Destaque a ação principal e mantenha a recusa visível. Use o componente de oferta com dados de apresentação e confira a janela em largura reduzida.
+
 ## Preferências e edição nas fichas
 
 - Grave a navegação e o modo de edição no User, com chaves por UUID do Actor. Persista somente mudanças feitas pelo usuário e valide abas salvas contra os controles disponíveis na ficha.

@@ -136,7 +136,12 @@ async function resolveSpell(scene,{id,tick},caster,item){
     if(!candidate)return null;
     const {actor,ability,rule}=candidate;
     const accepted=await requestPrivateChoice(id+'-offer',actor,{title:ability.name,
-        reason:caster.name+' está conjurando '+item.name+'.',choices,timeout:promptTimeout});
+        choices,timeout:promptTimeout,reaction:{
+            reactor:actor.name,source:caster.name,action:item.name,eventLabel:'Conjuração detectada',sourceLabel:'Conjurador',
+            test:rule.test,opposingTest:rule.opposingTest,
+            tie:rule.tie==='reactor'?'Empates favorecem quem reage.':'',
+            outcome:'Ao vencer a disputa, o mestre poderá anular a magia.',cost:'Consome 1 Reação'
+        }});
     if(!current(scene,tick))return 'blocked';
     if(accepted!=='accept'||!await paySpellReaction(actor,id,scene,tick))return null;
     const result=await Promise.all([requestPrivateSpellTest(id+'-reactor',actor,rule.test,tick),
