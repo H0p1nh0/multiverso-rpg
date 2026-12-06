@@ -1,5 +1,5 @@
 import {combatTick,isActionBlocked} from './action-economy.mjs';
-import {creatureDistance} from './creature-bonds.mjs';
+import {tokenDocumentDistance} from './creature-bonds.mjs';
 import {signedResourceBalance} from './extra-flux.mjs';
 import {createPrivateCombat,registerPrivateCombatType,requestPrivateChoice,waitPrivateCombat,waitPrivateCombatDialog} from './private-combat.mjs';
 import {reactionStatus,spendReaction} from './reaction-combat.mjs';
@@ -11,7 +11,21 @@ const scope='multiverso-rpg',query='multiversoSpellInterception';
 const pending=new Set(),attempts=new Map(),nativeChecks=new Map();
 const promptTimeout=25000;
 const activeMaster=()=>game.user?.id===game.users?.activeGM?.id&&game.user?.isGM;
-const current=(scene,tick)=>activeMaster()&&game.combat?.started&&game.combat.scene?.id===scene.id&&combatTick()===tick;
+const current=(scene,tick)=>activeMaster()&&game.combat?.started&&
+    (!game.combat.scene||game.combat.scene.id===scene.id)&&combatTick()===tick;
+
+export function spellCombatScene(combat,caster,sceneHint){
+    if(combat?.scene)return combat.scene;
+    // A global encounter has no scene of its own. Its combatants retain their tokens and scenes.
+    const participants=[...(combat?.combatants??[])].filter(entry=>entry.token?.actor?.uuid===caster?.uuid);
+    const currentToken=combat?.combatant?.token;
+    const scenes=new Map(participants.flatMap(entry=>{
+        const scene=entry.token.parent;
+        return scene?[[scene.id,scene]]:[];
+    }));
+    if(currentToken?.actor?.uuid===caster?.uuid&&currentToken?.parent)return currentToken.parent;
+    return scenes.get(sceneHint)??(scenes.size===1?scenes.values().next().value:null);
+}
 export const spellReactionOf=item=>item?.getFlag?.(scope,'spellReactionV1');
 
 export function castIsHostileMagic(item,activationId){
@@ -65,8 +79,10 @@ export async function announceInterruptedSpell(item,result){
 }
 
 export async function interceptSpell(item,activationId){
-    const scene=game.combat?.scene,tick=combatTick();
-    if(!scene||!game.combat.started||!castIsHostileMagic(item,activationId))return null;
+    const combat=game.combat,tick=combatTick(combat);
+    if(!combat?.started||!castIsHostileMagic(item,activationId))return null;
+    const scene=spellCombatScene(combat,item.parent,globalThis.canvas?.scene?.id);
+    if(!scene)return null;
     const master=game.users.activeGM;
     if(!master)return null;
     const message={id:foundry.utils.randomID(),item:item.uuid,activationId,scene:scene.id,tick};
@@ -84,7 +100,8 @@ async function handleCast(message,{user}){
     if(!scene||!current(scene,message.tick))return 'blocked';
     const item=await fromUuid(message.item);
     const actor=item?.parent;
-    if(actor?.documentName!=='Actor'||!actor.testUserPermission(user,'OWNER')||!castIsHostileMagic(item,message.activationId))return 'blocked';
+    if(actor?.documentName!=='Actor'||!actor.testUserPermission(user,'OWNER')||!castIsHostileMagic(item,message.activationId)||
+        spellCombatScene(game.combat,actor,scene.id)?.id!==scene.id)return 'blocked';
     const key=actor.uuid;
     if(attempts.has(message.id))return 'blocked';
     if(pending.has(key))return 'blocked';
@@ -98,7 +115,8 @@ async function handleCast(message,{user}){
 async function resolveSpell(scene,{id,tick},caster,item){
     const tokens=Array.from(scene.tokens);
     const combatToken=game.combat.combatant?.token;
-    const source=combatToken?.actor?.uuid===caster.uuid?combatToken:tokens.find(token=>token.actor?.uuid===caster.uuid);
+    const source=combatToken?.parent?.id===scene.id&&combatToken.actor?.uuid===caster.uuid?combatToken:
+        tokens.find(token=>token.actor?.uuid===caster.uuid);
     if(!source)return null;
     const candidates=new Map();
     for(const target of tokens){
@@ -107,7 +125,7 @@ async function resolveSpell(scene,{id,tick},caster,item){
         const ability=Array.from(actor.items).find(row=>spellReactionOf(row));
         const rule=spellReactionOf(ability);
         if(!rule||typeof rule.test!=='string'||typeof rule.opposingTest!=='string'||!(rule.range>0))continue;
-        const distance=creatureDistance(caster,actor,{sourceToken:source.uuid,targetToken:target.uuid});
+        const distance=tokenDocumentDistance(source,target);
         if(distance>rule.range+.001||distance>=(candidates.get(actor.uuid)?.distance??Infinity))continue;
         if(isActionBlocked(actor,'reacao')||!reactionStatus(actor).ok)continue;
         candidates.set(actor.uuid,{actor,ability,rule,distance});

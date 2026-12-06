@@ -98,16 +98,17 @@ function tokenOf(actor,preferred){
     const tokens=globalThis.canvas?.tokens?.placeables??[];
     return tokens.find(t=>t.document?.uuid===preferred&&t.actor?.uuid===actor?.uuid)??tokens.find(t=>t.actor?.uuid===actor?.uuid);
 }
+export function tokenDocumentDistance(first,second){
+    const scene=first?.parent;
+    if(!scene||scene.id!==second?.parent?.id)return Infinity;
+    const unit=worldRadius({value:1,unit:'m'},scene);
+    const dx=first.x-second.x+(first.width-second.width)*scene.grid.size/2;
+    const dy=first.y-second.y+(first.height-second.height)*scene.grid.size/2;
+    return unit>0?Math.hypot(dx,dy)/unit:Infinity;
+}
 export function creatureDistance(source,target,{sourceToken,targetToken}={}){
     const scene=globalThis.canvas?.scene,a=tokenOf(source,sourceToken),b=tokenOf(target,targetToken);
-    if(!scene||!a||!b){
-        const first=actorFromBondUuid(sourceToken),second=actorFromBondUuid(targetToken);
-        if(!first?.parent||first.parent.id!==second?.parent?.id)return Infinity;
-        const grid=first.parent.grid,unit=worldRadius({value:1,unit:'m'},first.parent);
-        const dx=first.x-second.x+(first.width-second.width)*grid.size/2;
-        const dy=first.y-second.y+(first.height-second.height)*grid.size/2;
-        return unit>0?Math.hypot(dx,dy)/unit:Infinity;
-    }
+    if(!scene||!a||!b)return tokenDocumentDistance(actorFromBondUuid(sourceToken),actorFromBondUuid(targetToken));
     const unit=worldRadius({value:1,unit:'m'},scene);
     const center=token=>Number.isFinite(token.document?.x)?{
         x:token.document.x+token.document.width*scene.grid.size/2,
