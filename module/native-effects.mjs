@@ -9,6 +9,7 @@ import {activityOf,actionStatus,beginAbilityAction,finishAbilityAction,isActionB
 import {chooseEffectAlternatives,alternativeGroups} from './effect-alternatives.mjs';
 import {resolvePericiaKey,resolveTestKey} from './pericia-fields.mjs';
 import {predicateCheck,validateAdvanced,advancedMode,chainAllows} from './advanced-motor.mjs';
+import {committedSpellPatch,executeWithNativeSpellCheck,spellReactionOf} from './spell-interception.mjs';
 import {confirmOriginalUse} from './confirmation-original.mjs';
 import {createEffectChatCard} from './effect-chat.mjs';
 import {executeExternalTarget} from './target-external.mjs';
@@ -771,10 +772,13 @@ async function executeNativeEffectInternal(item,onlySlots=null){
 // Se o jogador cancelar a configuração, a confirmação ou ocorrer uma falha, ela volta.
 const reactionActivationLocks=new Set();
 export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=null,partySupport=false,activationId=null}={}){
+ if(spellReactionOf(item)){ui.notifications.info('A reação é oferecida automaticamente durante uma conjuração elegível.');return false;}
  if(universalAbilityOf(item))return runUniversalAbility(item,{skipAction,onlySlots,partySupport,activationId});
  if(partySupport&&!await startBleedingAction(item.parent))return false;
  if(skipAction)return executeNativeEffectInternal(item,onlySlots); // Gatilho de um item já resolveu a própria economia de ações.
  const actor=item?.parent;
+ const execute=pay=>executeWithNativeSpellCheck(item,()=>executeNativeEffectInternal(item,onlySlots),
+  pay??(async costs=>{await actor.update(committedSpellPatch(actor,costs));return true;}));
  const isolated=Array.isArray(onlySlots)&&onlySlots.length===1?onlySlots[0]:null;
  const activity=isolated?valueFor(item,'atividade',isolated):activityOf(item);
  if(activity==='incompativel'){
@@ -784,18 +788,22 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
   ui.notifications.warn('Uma condição ativa impede esta ação. Encerre a condição ou escolha uma ação permitida.');return false;
  }
  if(activity!=='reacao'){
-  if(!activity)return await startBleedingAction(actor)&&executeNativeEffectInternal(item,onlySlots); // Skills antigas sem classificação
+  if(!activity)return await startBleedingAction(actor)&&execute(); // Skills antigas sem classificação
   const attempt=beginAbilityAction(actor,activity);
   if(!attempt.ok){ui.notifications.warn(attempt.reason);return false;}
-  let result=false;
+  let result=false,paid=false;
   try{
    if(!await startBleedingAction(actor))return false;
-   result=await executeNativeEffectInternal(item,onlySlots);
+   result=await execute(async costs=>{
+    const done=await finishAbilityAction(actor,attempt,{success:true,actorPatch:committedSpellPatch(actor,costs),bleedingHandled:true});
+    paid=done.ok;
+    return paid;
+   });
    return result;
   }finally{
    // O débito acontece APENAS após a ativação bem-sucedida.
    // Cancelar qualquer um dos diálogos não toca na flag do personagem.
-   const done=await finishAbilityAction(actor,attempt,{success:result,bleedingHandled:true});
+   const done=paid?{ok:true}:await finishAbilityAction(actor,attempt,{success:result,bleedingHandled:true});
    if(result&&!done.ok){
     ui.notifications.error(`O efeito foi executado, mas a ação não foi contabilizada: ${done.reason}`);
     console.error('Multiverso | falha no registro final da ação',done);
@@ -823,7 +831,7 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
   if(!await startBleedingAction(actor))return false;
   receipt=await spendReaction(actor,{combat});
   if(!receipt.ok){ui.notifications.warn('Não foi possível reservar a Reação. Nenhum efeito foi ativado.');return false;}
-  const result=await executeNativeEffectInternal(item,onlySlots);
+  const result=await execute();
   if(!result){
    if(receipt.consumed)await refundReaction(actor,receipt,{combat});
    return false;

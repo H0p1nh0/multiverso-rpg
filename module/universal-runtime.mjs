@@ -1,3 +1,4 @@
+import {announceInterruptedSpell,committedSpellPatch,interceptSpell} from './spell-interception.mjs';
 import {requestPrivateChoice} from './private-combat.mjs';
 import {planDisarm,planRoute,routeWeapon} from './advanced-route.mjs';
 import {mappedDefenseAvailable,requestCombatDefense,specialDefenseAvailable} from './combat-windows.mjs';
@@ -283,6 +284,28 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
         if (!activation.steps.length&&!activation.bond) throw Error('Nenhum efeito está habilitado com as opções escolhidas.');
         let issues,markedTargets;
         const startingTick = combatTick();
+        if(confirmation&&!partySupport){
+            const available=activation.action==='reacao'?reactionStatus(actor):actionStatus(actor,activation.action);
+            if(!available.ok)throw Error(available.reason??'Ação indisponível.');
+            const outcome=await interceptSpell(item,activation.id);
+            if(outcome==='blocked')throw Error('Uma conjuração já está sendo resolvida ou o turno mudou.');
+            if(outcome){
+                const reactive=activation.action==='reacao';
+                reservation=reactive?reactionStatus(actor):beginAbilityAction(actor,activation.action);
+                if(!reservation.ok)throw Error(reservation.reason);
+                const actorPatch=committedSpellPatch(actor,confirmation.costs);
+                authority=await acquireUniversalAuthority();
+                await verifyUniversalServerAuthority(authority);
+                if(combatTick()!==startingTick)throw Error('O turno mudou durante a conjuração.');
+                const paid=reactive?await spendReaction(actor,{actorPatch}):
+                    await finishAbilityAction(actor,reservation,{success:true,actorPatch});
+                reservation=null;
+                if(!paid.ok)throw Error(paid.reason??'Não foi possível registrar a conjuração interrompida.');
+                sourceCommitted=true;
+                await announceInterruptedSpell(item,outcome);
+                return true;
+            }
+        }
         const resumable = !event&&narrativeStoreAvailable()&&(activation.area||activation.route||activation.steps.some(step=>
             step.resistance||step.opposed||['narrative','teleport','summon','test','choice','contest','disarm'].includes(step.operation)||
             typeof step.value==='string'&&/d\d/i.test(step.value)));
@@ -442,7 +465,17 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                     },
                     eventDamage: event?.amount,
                     resistance:(test,dc,index)=>runRequest(keyFor('resistance',test.id,dc,...(index==null?[]:[index])),entry.actor,requestUniversalResistance,{test,dc}),
-                    performTest:(step,dc,index)=>runRequest(keyFor('test',step.id,dc,index),step.check.subject==='source'?actor:entry.actor,
+                    requestDc:(step,index)=>recorded(keyFor('manual-dc',step.id,index),()=>dialog.wait({
+                        window:{title:item.name+' · DT'},
+                        content:'<p>'+escape(entry.actor.name)+'</p><label>DT definida pelo mestre<input name="mv-manual-dc" type="number" min="1" step="1" required></label><p>Confira os limites da habilidade antes de confirmar.</p>',
+                        buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'confirm',label:'Confirmar DT',default:true,
+                            callback:(_event,_button,window)=>{
+                                const value=window.element.querySelector('[name="mv-manual-dc"]').valueAsNumber;
+                                return Number.isSafeInteger(value)&&value>0?value:null;
+                            }}],rejectClose:false
+                    })),
+                    performTest:(step,dc,index)=>step.check.dc==='gm'?
+                        localRoll(keyFor('manual-test',step.id,index),step.check.subject==='source'?actor:entry.actor,step.check.name,{silent:true}):runRequest(keyFor('test',step.id,dc,index),step.check.subject==='source'?actor:entry.actor,
                         requestUniversalResistance,{test:{id:step.id,name:step.check.name},dc}),
                     choose:async(step,index)=>{
                         const target=step.choiceSubject==='recipient'?entry.actor:actor;
@@ -452,7 +485,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                             return requestPrivateChoice(request,target,{title:item.name,reason:activation.label+' · '+target.name,choices:step.choices});
                         }):await runRequest(key,target,requestUniversalChoice,{choices:step.choices});
                         const label=step.choices.find(option=>option.id===id)?.label;
-                        if(label)(entry.hits??=[]).push('Escolha: '+label);
+                        if(label&&!step.privateChoice)(entry.hits??=[]).push('Escolha: '+label);
                         return id;
                     },
                     onFluxChange:()=>{cast.resourceChanged=true;},
@@ -771,7 +804,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                         rolls:[...otherRolls.map(entry=>entry.roll),...displayedAttacks.flatMap(entry=>entry.defenseRoll instanceof Roll?[entry.defenseRoll]:[]),
                             ...manualDamage.flatMap(entry=>entry.roll?[entry.roll]:entry.componentRolls),...auraResults.flatMap(result=>result.rolls)],
                         flags:{'multiverso-rpg':{...damageFlag([...manualDamage,...auraResults.flatMap(result=>result.manual)]),universalCast:true,
-                            ...(chained?{universalStageResults:recipients.map(entry=>({actorUuid:entry.actor.uuid,steps:Object.fromEntries(entry.outcomes)}))}:{})}}};
+                            ...(chained?{universalStageResults:recipients.map(entry=>({actorUuid:entry.actor.uuid,steps:Object.fromEntries([...entry.outcomes].filter(([id])=>!activation.steps.some(step=>step.id===id&&step.privateChoice)))}))}:{})}}};
                     if(cast.message)await cast.message.update(data);
                     else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),...data});
                 }catch(error){console.error('Multiverso | publicar utilização',error);ui.notifications.warn('A habilidade foi utilizada, mas o card não pôde ser publicado.');}

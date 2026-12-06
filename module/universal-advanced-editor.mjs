@@ -293,7 +293,7 @@ export function renderUniversalStep(draft, activationIndex, stepIndex, {simple=f
             Object.fromEntries(Object.entries(universalRecipients).filter(([key])=>(key!=='eventTarget'||(!simple&&universalTargetedTriggers.includes(activation.trigger)))&&(key!=='bondTarget'||!!activation.bond)&&(key!=='routeTarget'||!!activation.route))));
     const operation=
         (step.operation==='test'?
-            testSelect(path+'.check.name','Teste',step.check.name)+control(path+'.check.dc','DT',step.check.dc,null,'formula')+
+            testSelect(path+'.check.name','Teste',step.check.name)+control(path+'.check.dc','DT (número, fórmula ou gm)',step.check.dc,null,'formula')+
             control(path+'.check.subject','Quem faz o teste',step.check.subject??'recipient',{recipient:'Destinatário',source:'Conjurador'}):
         step.operation==='contest'?
             testSelect(path+'.opposed.attack','Teste do conjurador',step.opposed.attack)+testSelect(path+'.opposed.defense','Teste do alvo',step.opposed.defense)+

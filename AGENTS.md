@@ -25,3 +25,5 @@
 - Preserve Fluxos deliberadamente zerados. Quando a mesa distinguir um evento de recuperação que o sistema agrupa com outro, registre a recuperação manual para evitar a recarga indevida.
 - Use janelas privadas para escolhas disponíveis ao jogador e deixe a revelação de dados reservados com o mestre. Registre pré-requisitos, decisões de cena e intervenções em execuções externas como manuais quando o motor não puder verificá-los.
 - Entregue dados de campanha e originais em área privada fora da árvore de publicação.
+- Separe modificadores opcionais de kits dos passivos raciais. Verifique cada opção na janela de teste e confira que os bônus raciais permanecem ativos.
+- Resolva interrupções de conjuração antes dos efeitos. Confira a decisão privada em clientes distintos, a disponibilidade de ação e o débito único dos custos confirmados.

@@ -172,14 +172,15 @@ export function combatOrder(combat){
 export function combatUiContext(actor,combat=game.combat){
  const inCombat=Boolean(combat?.started&&belongsToCombat(actor,combat));
  const state=combatActionState(actor,combat),reaction=reactionStatus(actor,combat),mv=movementStatus(actor,combat);
+ const available=Object.fromEntries(['acao','movimento','bonus','completa'].map(kind=>[kind,actionStatus(actor,kind,combat,{ignorePending:true}).ok]));
  return {
   active:inCombat,hasCombat:Boolean(combat),reak:reaction, movement:mv,
   reacoes:`${reaction.current} / ${reaction.max}`,
   deslocamento:`${fmt(mv.remaining)} m`,speedSubtitle:`de ${fmt(mv.max)} m`,
   acao:`${inCombat?state.acao:1} / 1`,movimento:`${inCombat?state.movimento:1} / 1`,bonus:`${inCombat?state.bonus:1} / 1`,
-  completa:inCombat&&actionStatus(actor,'completa',combat).ok?'OK':'Indisp.',
-  acaoOff:inCombat&&state.acao===0,movimentoOff:inCombat&&!actionStatus(actor,'movimento',combat).ok,
-  bonusOff:inCombat&&state.bonus===0,completaOff:!inCombat||!actionStatus(actor,'completa',combat).ok,
+  completa:inCombat&&available.completa?'OK':'Indisp.',
+  acaoOff:inCombat&&!available.acao,movimentoOff:inCombat&&!available.movimento,
+  bonusOff:inCombat&&!available.bonus,completaOff:!inCombat||!available.completa,
   order:combatOrder(combat).map((c,i)=>({pos:i+1,id:c.id,name:c.getFlag?.(NS,'hiddenEnemyName')??c.actor?.name??c.name??'Combatente',img:c.token?.texture?.src??c.actor?.img??'icons/svg/mystery-man.svg',initiative:c.initiative??'—',active:combat.started&&c.id===combat.combatant?.id,
     upcoming:combat.started&&combat.turns?.length>1&&c.id===combat.turns[(combat.turn+1)%combat.turns.length]?.id})),
   round:combat?.round??0

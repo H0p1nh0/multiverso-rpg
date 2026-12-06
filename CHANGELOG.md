@@ -2,6 +2,10 @@
 
 ## 1.1.1 — em desenvolvimento
 
+- Abas centralizadas independentemente do cadeado e indicadores baseados na disponibilidade real das ações.
+- Testes encadeados com DT escolhida pelo mestre e decisões privadas em etapas distintas.
+- Janela privada para interromper uma conjuração hostil antes de aplicar seus efeitos.
+
 - Ajuste do enquadramento do retrato da ficha de personagem, com arraste, zoom, prévia e restauração.
 - Memória de abas por usuário e Actor, incluindo categorias e detalhes de habilidades e as abas disponíveis da ficha de NPC.
 - Ordenação manual de Skills e Técnicas dentro da categoria, por arraste ou pelas setas com Alt.

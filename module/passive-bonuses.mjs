@@ -221,7 +221,7 @@ export function passiveTests(actor,testName){
   }
   const originId=isItemEffectSource(e.item)?e.item.getFlag('multiverso-rpg','originItemId'):null;
   const origin=originId?actor.items.get(originId):null;
-  const row={tipo:rollType,formula,item:origin?.name??e.item.name,definicao:e.definition,sourceId:e.item.id,originItemId:originId};
+  const row={tipo:rollType,formula,item:origin?.name??e.item.name,definicao:e.definition,sourceId:e.item.id,originItemId:originId,independentChoice:e.item.getFlag?.('multiverso-rpg','independentTestChoicesV1')===true};
   (e.definition==='escolhido'?optional:fixed).push(row);
  }
  return {fixed,optional,errors};

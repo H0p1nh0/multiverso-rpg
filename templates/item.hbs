@@ -5,6 +5,13 @@
     {{else}}
       <div class="mv-skill-hero"><span class="mv-skill-hero-type">{{typeLabel}}</span><label class="mv-skill-hero-name">{{#if isManualEffect}}Nome do efeito{{else}}Nome da habilidade{{/if}}<input type="text" name="name" value="{{item.name}}" /></label></div>
     {{/if}}
+    {{#if showSpellProfile}}
+      <label>Natureza da ativação
+        <select data-mv-spell-profile {{#unless editable}}disabled{{/unless}}>
+          {{selectOptions spellProfiles selected=spellProfile}}
+        </select>
+      </label>
+    {{/if}}
     <div class="mv-original-skill-editor" data-mv-skill-editor></div>
   {{else}}
     {{#if traitEffects}}

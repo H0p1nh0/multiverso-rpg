@@ -3027,7 +3027,13 @@
   display:inline-flex;align-items:center;justify-content:center;
   border:1px solid #8b6a42;border-radius:5px;background:#211a18;color:#f2d29b;
 }
-.multiverso-personagem .mv-structure-lock {margin-inline-start:auto;flex:0 0 auto;}
+.multiverso-personagem .mv-tabs-nav {
+  display:grid;grid-template-columns:28px minmax(0,1fr) 28px;column-gap:7px;align-items:center;
+}
+.multiverso-personagem .mv-tabs-group {
+  grid-column:2;display:flex;justify-content:center;flex-wrap:wrap;gap:7px;min-width:0;
+}
+.multiverso-personagem .mv-structure-lock {grid-column:3;grid-row:1;justify-self:end;}
 .multiverso-personagem .mv-structure-lock[aria-pressed="true"] {border-color:#dec181;background:#423221;}
 .multiverso-personagem .mv-portrait-adjust-button {position:absolute;z-index:4;inset:12px 12px auto auto;}
 .multiverso-personagem .mv-ab-sort {cursor:grab;flex:0 0 28px;}

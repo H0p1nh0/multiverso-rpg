@@ -106,7 +106,7 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     context.bloqueioSources=blockModifiers.sources.join(', ');
     context.combatLegacy = combatUiContext(this.actor);
     context.combatReactions = reactionStatus(this.actor);
-    context.combatActions = Object.fromEntries(['acao','movimento','bonus'].map(id=>[id,actionStatus(this.actor,id).ok?'Disponível':'Indisponível']));
+    context.combatActions = Object.fromEntries(['acao','movimento','bonus'].map(id=>[id,actionStatus(this.actor,id,game.combat,{ignorePending:true}).ok?'Disponível':'Indisponível']));
     // Barra global de descanso: identificação equivalente ao resumo do legado.
     const restProps=this.actor.system;
     const restItem=(type,fallback)=>Array.from(this.actor.items??[]).find(item=>item.type===type)?.name??fallback;

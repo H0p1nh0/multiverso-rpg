@@ -1,5 +1,6 @@
 import {summonBlockReason} from './universal-summons.mjs';
 import {applyPassiveCost} from './passive-bonuses.mjs';
+import {checkNativeSpellConfirmation} from './spell-interception.mjs';
 import {availableFluxes,fluxById,signedResourceBalance} from './extra-flux.mjs';
 import {usageStatus} from './skill-uses.mjs';
 // Migração da estrutura htmlPrincipal/htmlAjusteNarrativo/htmlFluxos/abrirConfirmacao
@@ -40,5 +41,6 @@ export async function confirmOriginalUse(item,actor,options,extraCosts=[],{reinf
  const blocked=summonBlockReason(actor,item,costs);
  if(blocked){ui.notifications.warn(blocked);return null;}
  if(!signedResourceBalance(actor,costs).ok){ui.notifications.warn('Fluxos insuficientes ou Fluxo Extra inativo para o custo completo.');return null;}
+ await checkNativeSpellConfirmation(item,costs);
  return {selected,costs,reason:result.reason,reinforcements:optional.map(option=>option.id)};
 }

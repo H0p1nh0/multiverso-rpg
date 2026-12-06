@@ -262,7 +262,7 @@ export function compileUniversalAbility(data) {
                 fields(step.check,['name','dc'],['subject'],'Teste independente');
                 if(!resolveTestKey(step.check.name)||step.resistance||step.check.subject!==undefined&&!['source','recipient'].includes(step.check.subject))
                     throw Error('Escolha um teste e quem vai rolar.');
-                validateFormula(step.check.dc,step.id);
+                if(step.check.dc!=='gm')validateFormula(step.check.dc,step.id);
                 if(typeof step.check.dc==='string'&&/d\d/i.test(step.check.dc))throw Error('A DT aceita fórmula sem dados.');
             } else if(step.operation==='contest'){
                 fields(step.opposed,['attack','defense','tie'],[],'Disputa de testes');
@@ -566,7 +566,7 @@ export function describeUniversalStep(step, plan) {
     const protection=step.condition?.protection;
     const filter=protection?.filtros?describeProtectionFilters(protection.filtros):protection?.tipoDano;
     const protectionSummary=protection&&protection.natureza+(protection.natureza==='resistencia'?' '+protection.valor+(protection.modo==='percentual'?'%':''):'')+' · '+filter;
-    const independent=step.operation==='test'?('rolar '+testLabel(step.check.name)+' DT '+step.check.dc):
+    const independent=step.operation==='test'?('rolar '+testLabel(step.check.name)+(step.check.dc==='gm'?' com DT definida pelo mestre':' DT '+step.check.dc)):
         step.operation==='contest'?('disputa de '+testLabel(step.opposed.attack)+' contra '+testLabel(step.opposed.defense)):
         step.operation==='choice'?('escolher '+step.choices.map(option=>option.label).join(' ou ')):null;
     const effect = independent??(step.operation==='protection'&&duration?.kind==='passive' ? protectionSummary+' (passiva)' : step.operation === 'summon' ? `invocar ${summonPreviewName(step.summon)} até ${step.summon.range} m (${step.summon.kind==='rounds'?step.summon.rounds+' rodada(s)':step.summon.kind==='untilEnd'?'até encerramento':'sustentada'})` :
@@ -643,7 +643,7 @@ function substitute(formula, read) {
 }
 
 export async function planUniversalResourceChanges(activation, stats, evaluate = async formula => evaluateArithmetic(formula), {
-    resistance, protectDamage, manualDamage, onOutcome=()=>{}, onFluxChange=()=>{}, onPeriodic=()=>{}, sourceStats = stats, onResistance = () => {}, onCondition, decide, teleport, disarm, oppose, summon, performTest, choose, outcomeLedger=new Map(), sourceLedger=outcomeLedger, usedBranches=new Set(),allResultSteps=activation.steps,targetCount = 0, eventDamage, damageFormulaFor
+    resistance, protectDamage, manualDamage, onOutcome=()=>{}, onFluxChange=()=>{}, onPeriodic=()=>{}, sourceStats = stats, onResistance = () => {}, onCondition, decide, teleport, disarm, oppose, summon, performTest, requestDc, choose, outcomeLedger=new Map(), sourceLedger=outcomeLedger, usedBranches=new Set(),allResultSteps=activation.steps,targetCount = 0, eventDamage, damageFormulaFor
 } = {}) {
     const current = new Map();
     const read = key => {
@@ -706,7 +706,8 @@ export async function planUniversalResourceChanges(activation, stats, evaluate =
         if(step.limitOnce)usedBranches.add(step.limitOnce);
         if(step.operation==='test'){
             if(!performTest)throw Error('Teste independente indisponível.');
-            const dc=typeof step.check.dc==='string'?evaluateArithmetic(substitute(step.check.dc,readSource)):step.check.dc;
+            const dc=step.check.dc==='gm'?await requestDc?.(step,index):
+                typeof step.check.dc==='string'?evaluateArithmetic(substitute(step.check.dc,readSource)):step.check.dc;
             if(!Number.isFinite(dc))throw Error('DT do teste inválida.');
             const result=checkResult(await performTest(step,dc,index),dc);
             save(step.id,index??0,result);

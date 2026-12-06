@@ -47,7 +47,7 @@ export function rollChoicesFromAbilities(actor,testKey){
  return choices;
 }
 
-export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=false,withoutConsumption=false,attackAdvantage=false,counterattack=false,attackAdjustment=0,messageFlags=null,decision=null}={}){
+export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=false,withoutConsumption=false,attackAdvantage=false,counterattack=false,attackAdjustment=0,messageFlags=null,decision=null,optionalEquipment=false,waitForRoll=null}={}){
   const props=actor.system?.props??actor.system??{};
   const keys=Object.keys(props);
   const input=normalize(name);
@@ -78,19 +78,19 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   const activeOrigins=new Set(conditionSources.map(s=>s.originAbilityUuid).filter(Boolean));
   sources.push(...rollChoicesFromAbilities(actor,key).filter(s=>!activeOrigins.has(s.originAbilityUuid)));
   const fixed=sources.filter(s=>String(s.definicao??'fixo')!=='escolhido'&&!s.escolhidoAoUsar);
-  const optional=withoutConsumption?[]:sources.filter(s=>!fixed.includes(s));
+  const optional=sources.filter(s=>!fixed.includes(s)&&(!withoutConsumption||
+    optionalEquipment&&s.originItemId&&!s.directRollChoice));
   const marks=resolveTestMarks(prof,impasse);
   const id='mv-res-'+foundry.utils.randomID();
   const labelFor=s=>{const kind=normalize(s.tipo);const type={vantagem:'Vantagem',desvantagem:'Desvantagem',bonus:'Bônus',penalidade:'Penalidade'}[kind]??String(s.tipo??'Efeito');
     const formula=String(s.formula??'').trim();
     return `<strong>${esc(type)}${formula?' '+esc(formula):''}</strong><span class="mv-test-source">${esc(s.item??'Efeito')}</span>`;};
   const fixedHTML=fixed.map(s=>`<div class="mv-test-source-row"><i class="fa-solid fa-lock" aria-hidden="true"></i><div>${labelFor(s)}</div><small>Ativo</small></div>`).join('');
-  // Effects from the same item share one opt-in checkbox: +3 and advantage
-  // are granted together only when the player chooses to use that item.
+  // Equipment shares a checkbox unless its source opts into independent choices.
   const optionGroups=[];
   const byGroup=new Map();
   optional.forEach((source,index)=>{
-    const key=source.directRollChoice?`skill:${source.sourceId}:${source.effectIndex}`:source.originItemId?`item:${source.originItemId}`:`effect:${index}`;
+    const key=source.directRollChoice?`skill:${source.sourceId}:${source.effectIndex}`:source.originItemId&&!source.independentChoice?`item:${source.originItemId}`:`effect:${index}`;
     let group=byGroup.get(key);
     if(!group){group={key,item:source.item,indices:[],equipment:!!source.originItemId};byGroup.set(key,group);optionGroups.push(group);}
     group.indices.push(index);
@@ -152,7 +152,7 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
     const mode=advantage&&disadvantage?'normal':advantage?'vantagem':disadvantage?'desvantagem':'normal';
     return {mode,advantage,disadvantage,die:mode==='vantagem'?'2d20kh1':mode==='desvantagem'?'2d20kl1':'1d20'};
   };
-  const answer=decision&&withoutConsumption?{modo:decision.mode,extra:decision.bonus,selected:[]}:await foundry.applications.api.DialogV2.wait({
+  const answer=decision&&withoutConsumption?{modo:decision.mode,extra:decision.bonus,selected:[]}:await (waitForRoll??(options=>foundry.applications.api.DialogV2.wait(options)))({
     window:{title:`Teste de ${name} — Multiverso`,resizable:false},content,
     buttons:[{action:'cancel',label:'Cancelar'},{action:'roll',label:'Rolar',default:true,callback:(_event,_button,dialog)=>{
       const el=dialog.element.querySelector(`#${id}`);

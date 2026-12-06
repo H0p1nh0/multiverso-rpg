@@ -39,6 +39,9 @@ export class MultiversoItemSheet extends HandlebarsApplicationMixin(ItemSheetV2)
     context.traitHint = ({especie:'Características e origens da espécie',habilidadeEspecie:'Traço de espécie: vantagem ou desvantagem',classe:'Identidade e progressão da classe',subclasse:'Especialização e seus recursos',habilidadeClasse:'Poder da classe',habilidadeSubclasse:'Poder da subclasse',vantagem:'Vantagem ou desvantagem geral'})[this.item.type] ?? '';
     context.traitCategoryLabel = ['especie','habilidadeEspecie'].includes(this.item.type)?'Espécie':['classe','subclasse','habilidadeClasse','habilidadeSubclasse'].includes(this.item.type)?'Classe':'Geral';
     context.isSkill = ["skill","tecnica"].includes(this.item.type);
+    context.spellProfiles={"":"Automática",spell:"Magia",friendly:"Magia Friendly",mundane:"Não mágica"};
+    context.spellProfile = this.item.getFlag("multiverso-rpg","spellProfileV1")??"";
+    context.showSpellProfile=context.isSkill&&!context.isManualEffect&&!context.isTraitSource&&!this.item.getFlag("multiverso-rpg","itemEffectSourceV1");
     return context;
   }
   _onRender(context, options) {
@@ -169,6 +172,9 @@ export class MultiversoItemSheet extends HandlebarsApplicationMixin(ItemSheetV2)
         if(activeButton)activeButton.click();
       }
     }
+    this.element.querySelector("[data-mv-spell-profile]")?.addEventListener("change",async event=>{
+      if(this.item.isOwner)await this.item.setFlag("multiverso-rpg","spellProfileV1",event.currentTarget.value);
+    });
     this.element.querySelector(".mv-item-fields")?.addEventListener("change", async (event) => {
       const input=event.target;
       if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement)) return;

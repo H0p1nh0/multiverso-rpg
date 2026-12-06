@@ -1,3 +1,4 @@
+import {registerSpellInterception} from './module/spell-interception.mjs';
 import {registerPrivateCombat} from './module/private-combat.mjs';
 import {registerCombatChatPresentation} from './module/compact-combat-card.mjs';
 import {registerCombatWindows} from './module/combat-windows.mjs';
@@ -54,6 +55,7 @@ Hooks.once("init", () => {
   registerDurationTracking();
   registerUsageEvents();
   registerPrivateCombat();
+  registerSpellInterception();
   registerCombatChatPresentation();
   registerCombatWindows();
   registerUniversalEvents();

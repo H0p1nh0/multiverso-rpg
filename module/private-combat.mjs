@@ -91,7 +91,7 @@ async function attackDecisionId(key){
     return Array.from(new Uint8Array(digest).subarray(0,8),value=>value.toString(16).padStart(2,'0')).join('');
 }
 
-export async function createPrivateCombat(type,key,actor,data,view,{expires=Date.now()+600000,onlineOnly=false}={}){
+export async function createPrivateCombat(type,key,actor,data,view,{expires=Date.now()+600000,onlineOnly=false,forceGM=false}={}){
     if(!activeMaster()||!privateCombatAvailable())return null;
     if(creating.has(key))return creating.get(key);
     const task=(async()=>{
@@ -101,7 +101,7 @@ export async function createPrivateCombat(type,key,actor,data,view,{expires=Date
             // A oferta pertence ao turno do gatilho. Se nenhum dono estiver online,
             // o mestre ativo pode decidir enquanto estiver conduzindo a ficha.
             const users=type==='offer'||onlineOnly?Array.from(game.users).filter(user=>user.active):game.users;
-            const recipient=combatRecipient(actor,users);
+            const recipient=forceGM?game.users.activeGM:combatRecipient(actor,users);
             if(!recipient)return null;
             const envelope=await privateForMasters({key,type,actorUuid:actor.uuid,recipient:recipient.id,data,view});
             const id=type==='reaction-choice'||type==='defense'&&data.special?.length?await attackDecisionId(key):null;
@@ -183,7 +183,7 @@ async function display(entry){
         if(!view||activeMaster()&&staleTick(view.tick))return;
         const recipient=game.users.get(view.recipient);
         if(game.user.id!==view.recipient&&!(activeMaster()&&['defense','reaction-choice'].includes(view.type)&&!recipient?.active))return;
-        const result=await renderDecision(view);
+        const result=await renderDecision({...view,expires:meta.expires});
         if(result&&!viewMeta(entry)?.closed&&!entry.getFlag(scope,'privateCombatAnswer'))
             await entry.setFlag(scope,'privateCombatAnswer',await sealCombatData({...result,user:game.user.id},masterKeys()));
     }catch(error){console.error('Multiverso | Decisão privada',error);}
@@ -205,7 +205,7 @@ async function receiveLiveDecision(payload,{user}){
     const actor=await fromUuid(payload.actorUuid);
     if(!actor?.testUserPermission(game.user,'OWNER'))return null;
     shown.add(payload.job);
-    try{return await renderDecision(payload.view);}
+    try{return await renderDecision({...payload.view,expires:payload.expires});}
     finally{shown.delete(payload.job);}
 }
 
@@ -294,16 +294,27 @@ async function resume(){
     }
     for(const entry of game.journal)if(viewMeta(entry))void display(entry);
 }
-export async function requestPrivateChoice(key,actor,{title,reason,choices}){
+export async function requestPrivateChoice(key,actor,{title,reason,choices,timeout=90000,forceGM=false}){
     const job=await createPrivateCombat('choice','choice:'+key,actor,{choices:choices.map(option=>option.id)},
-        {title,reason,choices});
-    const result=await waitPrivateCombat(job);
+        {title,reason,choices},{onlineOnly:true,forceGM,expires:Date.now()+timeout});
+    const result=await waitPrivateCombat(job,{timeout});
     return result?.choice??null;
+}
+export async function waitPrivateCombatDialog(expires,options){
+    if(expires<=Date.now())return null;
+    let timer;
+    try{
+        return await foundry.applications.api.DialogV2.wait({...options,render:(event,dialog)=>{
+            options.render?.(event,dialog);
+            clearTimeout(timer);
+            if(Number.isFinite(expires))timer=setTimeout(()=>void dialog.close(),Math.max(0,expires-Date.now()));
+        },rejectClose:false});
+    }finally{clearTimeout(timer);}
 }
 export function registerPrivateCombat(){
     CONFIG.queries[queryName]=receiveLiveDecision;
     registerPrivateCombatType('choice',{
-        render:view=>foundry.applications.api.DialogV2.wait({window:{title:view.title},content:
+        render:view=>waitPrivateCombatDialog(view.expires,{window:{title:view.title},content:
             view.type==='reaction-choice'?`<div class="mv-private-prompt"><p>${escape(view.reason)}</p></div>`:`<p>${escape(view.reason)}</p>`,
             buttons:view.choices.map(option=>({action:'option-'+option.id,label:escape(option.label),callback:()=>({choice:option.id})})),rejectClose:false}),
         settle:(def,answer)=>def.expires>Date.now()&&def.data.choices.includes(answer.choice)?{choice:answer.choice}:null
