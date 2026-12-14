@@ -136,7 +136,7 @@ export async function planRoute(actor,route,record){
 }
 
 export async function planDisarm(actor,record){
-    const arms=Array.from(actor.items??[]).filter(item=>item.type==='equipamento'&&item.system.equipado&&itemMotorConfig(item).enableAttack);
+    const arms=Array.from(actor.items??[]).filter(item=>item.type==='equipamento'&&item.system.equipado&&itemMotorConfig(item).enableAttack&&!itemMotorConfig(item).naturalProgression);
     if(!arms.length)return null;
     const choice=await record(()=>arms.length===1?arms[0].id:foundry.applications.api.DialogV2.wait({
         window:{title:'Desarmar '+actor.name},content:`<label>Arma equipada<select name="disarm">${arms.map(item=>

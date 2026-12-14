@@ -1,3 +1,4 @@
+import {naturalFailedBlockReduction} from './configurable-combat.mjs';
 import {nativeCombatCard,parseItemCritical,rollPendingWeaponDamage} from './item-motor.mjs';
 import {createPrivateCombat,privateCombatAvailable,registerPrivateCombatType,waitPrivateCombat,readPrivateCombatSecret,writePrivateCombatSecret} from './private-combat.mjs';
 import {publishDefenseRoll,rollDefense,triggerDefenseEquipment} from './combat-native-ui.mjs';
@@ -108,7 +109,8 @@ async function commitWeaponDefense(def,result,job){
             }));
             await consumeConditionTestModifiers(tests.filter(Boolean)).catch(error=>console.warn('Multiverso | Condição da defesa',error));
         }
-        const next={...latest,defense:result,status:result.succeeded?'miss':'pending',
+        const defense=result.choice==='bloqueio'&&!result.succeeded?{...result,naturalReduction:naturalFailedBlockReduction(target)}:result;
+        const next={...latest,defense,status:result.succeeded?'miss':'pending',
             critical:!result.succeeded&&Number.isInteger(latest.natural)&&latest.natural>=parseItemCritical(latest.attackConfig.critical).threshold};
         await message.update({content:nativeCombatCard(item,next,message.rolls[0]),[`flags.${scope}.itemAttackRollV2`]:next});
         triggerDefenseEquipment(target,result.choice,result.succeeded);

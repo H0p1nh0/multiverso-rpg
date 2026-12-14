@@ -1,3 +1,4 @@
+import {extraRestLoss} from './configurable-combat.mjs';
 // v0.1.88 — Descansos nativos restaurados de scripts(2).zip/ficha-skills.js,
 // funções aplicarDescansoCurto, aplicarDescansoIntensivo, abrirDescansoCurto,
 // abrirDescansoIntensivo e montarDescansosGlobais.
@@ -101,6 +102,13 @@ export async function performRest(actor,kind,{food='nenhuma',newDay=false}={}){
    content=longCard(actor,result,!!newDay,sanityRoll?await sanityRoll.render():'');
   }
   // Só dispara eventos e recargas APÓS a recuperação real ter sido salva.
+  const extraAfter=extraRestLoss(actor,kind);
+  if(extraAfter!==null){
+   const before=numeric(actor.system.fluxoextraatual);
+   result.patch['system.fluxoextraatual']=extraAfter;
+   const label=actor.system.fluxoextranome||'Fluxo Extra';
+   if(before!==extraAfter)content += '<p class="mv-rest-item">'+esc(label)+': −'+display(before-extraAfter)+'</p>';
+  }
   await actor.update(result.patch);
   const event=kind==='curto'?'descanso_curto':'descanso_longo';
   let rechargeSuccess=false;

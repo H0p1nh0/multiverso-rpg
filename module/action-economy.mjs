@@ -118,7 +118,7 @@ async function mutateActionSlots(actor,combat,slots,proposed,actorPatch=null,opt
  }
 }
 
-export function actionStatus(actor,activity,combat=game.combat,{ignorePending=false}={}){
+export function actionStatus(actor,activity,combat=game.combat,{ignorePending=false,exactMovement=false}={}){
  if(!ACTION_TYPES.has(activity))return {ok:false,reason:'Tipo de ação inválido.'};
  if(isActionBlocked(actor,activity))return {ok:false,reason:`Uma condição ativa impede ${ACTION_LABELS[activity]}.`};
  if(!combat?.started)return {ok:true,consumed:false,needs:[],outside:true};
@@ -132,7 +132,7 @@ export function actionStatus(actor,activity,combat=game.combat,{ignorePending=fa
  else if(activity==='movimento'){
   // Segundo Movimento pode converter a Padrão (não consome a primeira de novo).
   if(!state.used.movimento)needs=['movimento'];
-  else if(!state.used.acao&&!state.convertedMovement)needs=['acao'];
+  else if(!exactMovement&&!state.used.acao&&!state.convertedMovement)needs=['acao'];
   else return {ok:false,reason:'Ação de Movimento e Ação Padrão já utilizadas neste turno.',needs:[],tick:state.tick};
  }else needs=[activity];
  const missing=needs.filter(x=>state.used[x]);
@@ -162,26 +162,26 @@ async function writeConsumption(actor,activity,combat,status,actorPatch=null,wri
  return {...status,ok:true,consumed:true,activity,claim,after:next,combatId:combat.id};
 }
 // Consumo manual imediato, usado exclusivamente nos controles de Combate.
-export async function reserveAction(actor,activity,combat=game.combat){
+export async function reserveAction(actor,activity,combat=game.combat,{exactMovement=false}={}){
  const key=groupKey(actor,combat);
  if(!key||locks.has(key))return {ok:false,reason:'Já existe uma atualização de ação em andamento.',consumed:false};
- const status=actionStatus(actor,activity,combat);
+ const status=actionStatus(actor,activity,combat,{exactMovement});
  if(!status.ok||!status.needs?.length||!combat?.started)return {...status,consumed:false};
  locks.add(key);
  try{
-  const again=actionStatus(actor,activity,combat);
+  const again=actionStatus(actor,activity,combat,{exactMovement});
   if(!again.ok)return {...again,consumed:false};
   return await writeConsumption(actor,activity,combat,again);
  }finally{locks.delete(key);}
 }
 // Executar a Skill pode abrir vários diálogos. NÃO persistir gasto antes do resultado.
 // A reserva em memória bloqueia uma segunda execução simultânea do mesmo personagem.
-export function beginAbilityAction(actor,activity,combat=game.combat){
- const key=groupKey(actor,combat),status=actionStatus(actor,activity,combat);
+export function beginAbilityAction(actor,activity,combat=game.combat,{exactMovement=false}={}){
+ const key=groupKey(actor,combat),status=actionStatus(actor,activity,combat,{exactMovement});
  if(!status.ok||!status.needs?.length||!combat?.started)return {...status,prepared:false};
  if(!key||locks.has(key)||pending.has(key))return {ok:false,reason:'Já existe uma ação em processamento neste personagem.',prepared:false};
  const token=newClaim();
- pending.set(key,{token,activity,tick:status.tick,combatId:combat.id});
+ pending.set(key,{token,activity,tick:status.tick,combatId:combat.id,exactMovement});
  return {...status,ok:true,prepared:true,token,activity,combatId:combat.id,group:key};
 }
 export async function finishAbilityAction(actor,prepared,{success,combat=game.combat,actorPatch=null,writeOptions={},bleedingHandled=false}={}){
@@ -198,7 +198,7 @@ export async function finishAbilityAction(actor,prepared,{success,combat=game.co
   // Não permitir que um diálogo antigo consuma uma ação no turno seguinte.
   if(!combat?.started||combat.id!==current.combatId||combatTick(combat)!==current.tick)
    return {ok:false,consumed:false,reason:'O turno mudou durante a ativação. Ação não debitada; confira o card publicado.'};
-  const latest=actionStatus(actor,current.activity,combat,{ignorePending:true});
+  const latest=actionStatus(actor,current.activity,combat,{ignorePending:true,exactMovement:current.exactMovement});
   if(!latest.ok)return {...latest,consumed:false};
   return await writeConsumption(actor,current.activity,combat,latest,actorPatch,writeOptions,bleedingHandled);
  }finally{pending.delete(key);locks.delete(key);}

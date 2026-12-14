@@ -1,3 +1,4 @@
+import {resourceDamageReduction} from './configurable-combat.mjs';
 import {conditionDamageBonus} from './condition-mechanics.mjs';
 import {isItemEffectSource,itemSourceActive} from './item-effect-links.mjs';
 import {damageProfile,validProtectionFilters} from './damage-profile.mjs';
@@ -126,7 +127,8 @@ export function resolveDamageProtection(actor,rawDamage,damageType='', options={
   final*=1-resistenciaPercentual/100;
   if(vulneravel)final*=2;
   final=Math.ceil(Math.max(0,final));if(original>0)final=Math.max(1,final);
-  return {original,final,imune:false,resistenciaFixa,resistenciaPercentual,vulneravel,entries,tipoDano:normalizeDamageType(damageType)};
+  const extraReduction=resourceDamageReduction(actor,damageProfile(damageType,options.damageOrigin));
+  return {original,final:Math.max(0,final-extraReduction),imune:false,resistenciaFixa:resistenciaFixa+extraReduction,resistenciaPercentual,vulneravel,entries,tipoDano:normalizeDamageType(damageType)};
 }
 
 export function resolveMultiTargetDamage(actor,e,outcome){

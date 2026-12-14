@@ -1,3 +1,4 @@
+import {abilityAction} from './configurable-combat.mjs';
 import {itemDamageOrigin} from './damage-profile.mjs';
 import {queueOpenEffect} from './open-effect-chat.mjs';
 import {startBleedingAction} from './bleeding-condition.mjs';
@@ -780,7 +781,9 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
  const execute=pay=>executeWithNativeSpellCheck(item,()=>executeNativeEffectInternal(item,onlySlots),
   pay??(async costs=>{await actor.update(committedSpellPatch(actor,costs));return true;}));
  const isolated=Array.isArray(onlySlots)&&onlySlots.length===1?onlySlots[0]:null;
- const activity=isolated?valueFor(item,'atividade',isolated):activityOf(item);
+ const originalActivity=isolated?valueFor(item,'atividade',isolated):activityOf(item);
+ const {action:activity,available}=abilityAction(item,originalActivity);
+ if(!available){ui.notifications.warn('A reação convertida só pode ser usada no próprio turno.');return false;}
  if(activity==='incompativel'){
   ui.notifications.warn('Configure uma única ação de execução para os efeitos da mesma Skill/Técnica.');return false;
  }
@@ -789,7 +792,7 @@ export async function executeNativeEffectTest(item,{skipAction=false,onlySlots=n
  }
  if(activity!=='reacao'){
   if(!activity)return await startBleedingAction(actor)&&execute(); // Skills antigas sem classificação
-  const attempt=beginAbilityAction(actor,activity);
+  const attempt=beginAbilityAction(actor,activity,game.combat,{exactMovement:originalActivity==='acao'&&activity==='movimento'});
   if(!attempt.ok){ui.notifications.warn(attempt.reason);return false;}
   let result=false,paid=false;
   try{

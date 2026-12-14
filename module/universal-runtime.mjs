@@ -1,3 +1,5 @@
+import {abilityAction,naturalFailedBlockReduction} from './configurable-combat.mjs';
+const effectiveActionLabel=action=>({acao:'Ação Padrão',movimento:'Ação de Movimento',reacao:'Reação'}[action]??action);
 import {announceInterruptedSpell,committedSpellPatch,interceptSpell} from './spell-interception.mjs';
 import {requestPrivateChoice} from './private-combat.mjs';
 import {planDisarm,planRoute,routeWeapon} from './advanced-route.mjs';
@@ -179,8 +181,20 @@ async function rollbackTargets(applied,journalId=null) {
 
 export function universalRuntimeIssues(item, activation, {ignorePending = false, partySupport=false, markedTargets=null,event=null} = {}) {
     if (activation.action==='passiva') return [];
+    const effective=event||partySupport?{action:activation.action,available:true}:abilityAction(item,activation.originalAction??activation.action);
+    if(!effective.available)return ['A reação convertida só pode ser usada no próprio turno.'];
+    if(activation.originalAction&&effective.action!==activation.action)return ['A categoria de ação mudou durante a ativação.'];
+    activation={...activation,action:effective.action};
     const actor = item.parent;
     const issues = [];
+    if(activation.ownEffect){
+        const {step,present}=activation.ownEffect;
+        const tracks=actor?.getFlag?.('multiverso-rpg','trackedDurations')??[];
+        const live=new Set(Array.from(actor?.effects??[]).filter(effect=>!effect.disabled&&!effect.isSuppressed)
+            .map(effect=>effect.getFlag('multiverso-rpg','trackingId')));
+        const active=tracks.some(entry=>entry.sourceUuid===item.uuid&&entry.universalStep===step&&live.has(entry.id));
+        if(active!==present)issues.push(present?'O efeito exigido precisa estar ativo.':'O efeito já está ativo.');
+    }
     if (!actor?.isOwner || game.users?.activeGM?.id !== game.user?.id) issues.push('A aplicação experimental requer o mestre ativo e uma ficha editável.');
     if (actor) {
         issues.push(...universalRequirementIssues(activation,key=>readUniversalStat(actor,key)));
@@ -193,7 +207,7 @@ export function universalRuntimeIssues(item, activation, {ignorePending = false,
             const status = reactionStatus(actor);
             if (!status.ok) issues.push(status.reason==='not-combatant'?'O personagem não participa do combate.':'Reações indisponíveis.');
         } else {
-            const status = actionStatus(actor, activation.action, game.combat, {ignorePending});
+            const status = actionStatus(actor, activation.action, game.combat, {ignorePending,exactMovement:effective.convertedMovement});
             if (!status.ok) issues.push(status.reason);
         }
     }
@@ -271,27 +285,35 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
         if (!selectedActivation) return false;
         const preflight=universalRuntimeIssues(item,{...selectedActivation,costs:[],steps:[],area:null,bond:undefined,sharedUse:undefined},{partySupport});
         if(preflight.length)throw Error(preflight.join(' '));
+        const shownAction=abilityAction(item,selectedActivation.action).action;
         const toOriginalCosts=costs=>costs.map(({resource,value})=>({resource,amount:value}));
         const confirmation=event?null:await confirmOriginalUse(item,actor,[{label:selectedActivation.label,costs:toOriginalCosts(selectedActivation.costs)}],[],{
-            activationLabel:selectedActivation.label,
+            activationLabel:selectedActivation.label+(shownAction!==selectedActivation.action?' · '+effectiveActionLabel(shownAction):''),
             reinforcements:selectedActivation.options.map(option=>({...option,costs:toOriginalCosts(option.costs)}))
         });
         if(!event&&!confirmation)return false;
         const selectedOptions=new Set(confirmation?.reinforcements??[]);
         const activation = selectUniversalOptions(selectedActivation, selectedOptions);
-        cast={item:item.name,img:item.img,description:item.system?.descricao,source:actor.name,label:activation.label,category:item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Habilidade',resistances:[]};
+        if(!event&&!partySupport){
+            const effective=abilityAction(item,activation.action);
+            activation.originalAction=activation.action;
+            activation.action=effective.action;
+            if(!effective.available)throw Error('A reação convertida só pode ser usada no próprio turno.');
+            if(effective.action!==shownAction)throw Error('A categoria de ação mudou. Confirme a habilidade novamente.');
+        }
+        cast={item:item.name,img:item.img,description:item.system?.descricao,source:actor.name,label:activation.label+(activation.originalAction&&activation.originalAction!==activation.action?' · '+effectiveActionLabel(activation.action):''),category:item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Habilidade',resistances:[]};
         if(confirmation)activation.costs=confirmation.costs.map(({resource,amount})=>({resource,value:amount}));
         if (!activation.steps.length&&!activation.bond) throw Error('Nenhum efeito está habilitado com as opções escolhidas.');
         let issues,markedTargets;
         const startingTick = combatTick();
         if(confirmation&&!partySupport){
-            const available=activation.action==='reacao'?reactionStatus(actor):actionStatus(actor,activation.action);
+            const available=activation.action==='reacao'?reactionStatus(actor):actionStatus(actor,activation.action,game.combat,{exactMovement:activation.originalAction==='acao'&&activation.action==='movimento'});
             if(!available.ok)throw Error(available.reason??'Ação indisponível.');
             const outcome=await interceptSpell(item,activation.id);
             if(outcome==='blocked')throw Error('Uma conjuração já está sendo resolvida ou o turno mudou.');
             if(outcome){
                 const reactive=activation.action==='reacao';
-                reservation=reactive?reactionStatus(actor):beginAbilityAction(actor,activation.action);
+                reservation=reactive?reactionStatus(actor):beginAbilityAction(actor,activation.action,game.combat,{exactMovement:activation.originalAction==='acao'&&activation.action==='movimento'});
                 if(!reservation.ok)throw Error(reservation.reason);
                 const actorPatch=committedSpellPatch(actor,confirmation.costs);
                 authority=await acquireUniversalAuthority();
@@ -306,7 +328,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                 return true;
             }
         }
-        const resumable = !event&&narrativeStoreAvailable()&&(activation.area||activation.route||activation.steps.some(step=>
+        const resumable = !event&&narrativeStoreAvailable()&&(activation.area||activation.route||activation.steps.some(step=>typeof step.condition?.duration?.amount==='string'&&/d\d/i.test(step.condition.duration.amount)||
             step.resistance||step.opposed||['narrative','teleport','summon','test','choice','contest','disarm'].includes(step.operation)||
             typeof step.value==='string'&&/d\d/i.test(step.value)));
         const narrativeContext=resumable?JSON.stringify({definition,id:activation.id,options:[...selectedOptions],costs:activation.costs,
@@ -397,7 +419,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
         const expectedUsage = universalUsage(actor,item,activation);
         const reaction = activation.action === 'reacao'&&!partySupport;
         const reactionPayer=reaction?summonActionOwner(actor,'reacao',game.combat):null;
-        reservation = event||partySupport ? {ok:true,prepared:false} : reaction ? reactionStatus(actor) : beginAbilityAction(actor, activation.action);
+        reservation = event||partySupport ? {ok:true,prepared:false} : reaction ? reactionStatus(actor) : beginAbilityAction(actor,activation.action,game.combat,{exactMovement:activation.originalAction==='acao'&&activation.action==='movimento'});
         if (!reservation.ok) throw Error(reservation.reason);
         const evaluate = async formula => {
             if (!/d\d/i.test(formula)) return evaluateArithmetic(formula);
@@ -456,7 +478,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                     return typeof result==='number'?result:result.total;
                 }, {
                     sourceStats: source.stats, sourceLedger,outcomeLedger:entry.outcomes,usedBranches,allResultSteps:activation.steps,
-                    targetCount: targets.length,
+                    targetCount: targets.length,inCombat:!!game.combat?.started,
                     damageFormulaFor:(step,formula,result)=>{
                         if(step.recipient!=='routeTarget'||!route?.critical||!result?.critical)return formula;
                         const base=formula??String(step.value),rule=route.critical;
@@ -558,7 +580,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                             defenseDebits.set(payer.uuid,{payer,count:count+1});
                             (entry.hits??=[]).push(`Golpe ${index+1}: ${attack.total} contra ${defenseMode} ${result.total} (${result.succeeded?'defendido':result.partial?'defesa parcial':'defesa falhou'})`);
                             return hitRecord(attackResult(attack,result.total,{hit:!result.succeeded,half:defenseMode==='esquiva'&&result.partial,
-                                reduction:defenseMode==='bloqueio'&&!result.succeeded?blockReduction??0:0,criticalThreshold}),
+                                reduction:defenseMode==='bloqueio'&&!result.succeeded?Math.max(blockReduction??0,naturalFailedBlockReduction(entry.actor)):0,criticalThreshold}),
                                 defenseRoll,defenseMode==='esquiva'?'Esquiva':'Bloqueio');
                         }
                         const defender=await localRoll(keyFor('defense',step.id,index),entry.actor,defense,{...options,counterattack});
@@ -578,7 +600,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                         return true;
                     },
                     teleport: async step=>{
-                        if(route?.mode==='manual'){
+                        if(route?.mode==='manual'||(!canvas?.scene&&step.movementMode==='safeWalk')){
                             const result=await recorded(keyFor('narrative-move',step.id),()=>dialog.wait({
                                 window:{title:'Deslocamento em teatro da mente'},
                                 content:`<p>Indique na narrativa um espaço válido a até ${step.distance} m para ${escape(entry.actor.name)}.</p>`,
@@ -604,7 +626,7 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                                 {action:'cancel',label:'Cancelar ativação',callback:()=>'cancel'}],rejectClose:false
                         });return ['approve','skip'].includes(answer)?answer:null;});
                         if(choice==='approve'||choice===true)return true;
-                        if(choice==='skip'||choice===false)return false;
+                        if((choice==='skip'||choice===false)&&!step.requiredDecision)return false;
                         canceled=true;return null;
                     },
                     manualDamage:(amount,step,index,formula,outcome,defense)=>{
@@ -791,8 +813,8 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                             const active=entry.conditions.after.find(effect=>message===effect.name+' aplicada'||message===effect.name+' renovada');
                             if(!active)return message;
                             const unit=active.mode==='rounds'?'rodada':'turno';
-                            const duration=active.mode==='scene'?'até o fim da cena':active.mode==='sustained'?'enquanto sustentada':
-                                active.total+' '+unit+(active.total===1?'':'s')+(active.narrativeDuration?' ou cenas':'');
+                            const duration=active.mode==='scene'?'até o fim da cena':active.mode==='manual'?'até encerrar':active.mode==='combat'?'até o fim do combate':active.mode==='sustained'?'enquanto sustentada':
+                                active.total+' '+unit+(active.total===1?'':'s')+(active.narrativeDuration?' narrativas':'');
                             return message+' · '+duration;
                         });
                         const avoided=entry.avoided??[];

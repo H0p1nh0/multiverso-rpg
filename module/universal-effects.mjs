@@ -1,3 +1,4 @@
+import {validActionMap} from './configurable-combat.mjs';
 import {validateRouteConfig} from './route-config.mjs';
 import {validateBondActivation,eventMatchesBond,bondOperations,attackModes} from './creature-bonds.mjs';
 import {attackDeliveries,validateAttackReaction} from './attack-reaction-config.mjs';
@@ -60,7 +61,7 @@ const legacyFormulaAliases=Object.fromEntries([
     ['nivel','nivelpersonagem'],['nivelpersonagem','nivelpersonagem'],['nivelskill','nivelhabilidade'],['niveltecnica','nivelhabilidade'],['nivelhabilidade','nivelhabilidade']
 ]);
 const variableNames = new Set(['forca', 'agilidade', 'resistencia', 'inteligencia', 'carisma', 'percepcao',
-    ...Object.keys(universalResources), ...Object.keys(universalResources).map(key => key + '_max'),...Object.values(legacyFormulaAliases)]);
+    'deslocamentonumero', ...Object.keys(universalResources), ...Object.keys(universalResources).map(key => key + '_max'),...Object.values(legacyFormulaAliases)]);
 const contextualNames = new Set(['alvos','resistencia_total','dano_evento']);
 const identifier = /^[a-z][a-z0-9_-]{0,63}$/i;
 const formulaPattern = /^(?:\s|\d|[.,+*/()-]|@[a-z][a-z0-9_]*(?:\[[a-z][a-z0-9_-]{0,63}\])?|d(?=\d))+$/i;
@@ -148,11 +149,15 @@ export function compileUniversalAbility(data) {
     const activations = new Set();
     const advanced = [];
     const plans = data.activations.map(activation => {
-        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction'], 'Ativação');
+        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction','ownEffect'], 'Ativação');
         requireId(activation.id, 'Ativação', activations);
         requireText(activation.label, 'Ativação');
         if (!Object.hasOwn(universalActions, activation.action)) throw Error('Tipo de ação indisponível no cadastro experimental.');
         validateAttackReaction(activation);
+        if(activation.ownEffect!==undefined){
+            fields(activation.ownEffect,['step','present'],[],'Condição da própria habilidade');
+            if(!identifier.test(activation.ownEffect.step)||typeof activation.ownEffect.present!=='boolean')throw Error('Informe a etapa e se seu efeito deve estar ativo.');
+        }
         if (activation.usage !== undefined) {
             fields(activation.usage,['limit','recharge'],[],'Limite de usos');
             if (!Number.isSafeInteger(activation.usage.limit)||activation.usage.limit<1||activation.usage.limit>1000000||
@@ -220,7 +225,7 @@ export function compileUniversalAbility(data) {
         }
         const ids = new Set();
         for (const step of activation.steps) {
-            fields(step, ['id', 'operation'], ['resource', 'value', 'after', 'requiresOption', 'recipient', 'damageType', 'damageOrigin','resistance', 'condition','attribute','instruction','hits','distance','movementMode','opposed','summon','when','periodic','separateDamage','modifierScope','check','choices','choiceSubject','resultsWhen','forEachHit','limitOnce','applyTo','privateChoice'], 'Efeito');
+            fields(step, ['id', 'operation'], ['resource', 'value', 'after', 'requiresOption', 'recipient', 'damageType', 'damageOrigin','resistance', 'condition','attribute','instruction','hits','distance','movementMode','opposed','summon','when','periodic','separateDamage','modifierScope','check','choices','choiceSubject','resultsWhen','forEachHit','limitOnce','applyTo','privateChoice','requiredDecision'], 'Efeito');
             if(step.privateChoice!==undefined&&(step.operation!=='choice'||typeof step.privateChoice!=='boolean'))throw Error('A configuração privada exige uma etapa de escolha.');
             if(step.applyTo!==undefined&&(step.applyTo!=='source'||step.operation!=='condition'||step.recipient!=='routeTarget'))throw Error('A aplicação na fonte exige condição derivada de um alvo do percurso.');
             if (step.when !== undefined) {
@@ -317,7 +322,9 @@ export function compileUniversalAbility(data) {
                 if(!['selected','routeTarget','bondTarget'].includes(step.recipient)||step.resistance)throw Error('Desarmar requer um destinatário externo e nenhuma resistência direta.');
             } else if(step.operation==='teleport'){
                 if(step.movementMode!==undefined&&!['teleport','safeWalk'].includes(step.movementMode))throw Error('Modo de deslocamento inválido.');
-                if(!Number.isFinite(step.distance)||step.distance<=0||step.resistance||
+                const limit=typeof step.distance==='string'&&!/d\d/i.test(step.distance);
+                if(limit)validateFormula(step.distance,'Distância');
+                if((!limit&&(!Number.isFinite(step.distance)||step.distance<=0))||step.resistance||
                     !['self','selected','routeTarget'].includes(step.recipient??'self'))throw Error('Teletransporte exige alcance positivo e alvo próprio ou marcado, sem resistência.');
             } else if (step.operation === 'narrative') {
                 requireText(step.instruction,'Instrução ao mestre');
@@ -326,7 +333,7 @@ export function compileUniversalAbility(data) {
                 if(step.operation==='modifier'&&(!Object.hasOwn(universalTemporaryAttributes,step.attribute)||
                     step.resource!==undefined||!(Number.isFinite(step.value)||typeof step.value==='string')))
                     throw Error('Selecione o atributo ou valor derivado e informe um bônus ou penalidade.');
-                fields(step.condition, ['name','duration','reapply'], ['blocks','maintenance','redirectPercent','stackLimit','stackGroup','testBonus','incomingAttackAdvantage','rule','protection','wounds'], 'Condição');
+                fields(step.condition, ['name','duration','reapply'], ['blocks','maintenance','redirectPercent','stackLimit','stackGroup','testBonus','incomingAttackAdvantage','rule','protection','wounds','abilityActionMap','resourceDamageMaximum','attributeFactors'], 'Condição');
                 requireText(step.condition.name, 'Efeito mantido');
                 if(step.operation==='protection'){
                     const protection=step.condition.protection;
@@ -338,14 +345,25 @@ export function compileUniversalAbility(data) {
                         protection.natureza==='resistencia'&&(protection.valor<=0||protection.modo==='percentual'&&protection.valor>100))
                         throw Error('Escolha o tipo de dano e uma proteção válida. A redução percentual vai de 1 a 100.');
                 }else if(step.condition.protection)throw Error('Cadastre esta regra na operação Aplicar proteção.');
+                if(step.condition.abilityActionMap!==undefined&&!validActionMap(step.condition.abilityActionMap))throw Error('Conversão de ações inválida.');
+                if(step.condition.resourceDamageMaximum!==undefined&&step.condition.resourceDamageMaximum!==true)throw Error('Patamar máximo de defesa inválido.');
+                if(step.condition.attributeFactors!==undefined){
+                    const factors=step.condition.attributeFactors;
+                    if(step.operation!=='condition'||!factors||typeof factors!=='object'||Array.isArray(factors)||
+                        Object.keys(factors).length<1||Object.keys(factors).length>5||Object.entries(factors).some(([key,factor])=>
+                            !Object.hasOwn(universalTemporaryAttributes,key)||key.endsWith('_max')||key==='fluxoextramax'||
+                            !Number.isFinite(factor)||factor<0||factor>5))
+                        throw Error('Multiplicadores de atributos inválidos.');
+                }
                 const duration = step.condition.duration;
                 fields(duration,['kind'],['amount'],'Duração');
                 const passiveProtection=step.operation==='protection'&&activation.action==='passiva';
                 if(passiveProtection&&(duration.kind!=='passive'||(step.recipient??'self')!=='self'||step.after||step.requiresOption||step.resistance||
                     duration.amount!==undefined||step.condition.reapply!=='refresh'||Object.keys(step.condition).some(key=>!['name','duration','reapply','protection'].includes(key))))
                     throw Error('Proteção passiva exige duração Passiva e aplicação própria, sem resistência ou efeitos adicionais.');
-                if (!(passiveProtection||['turns','turnEnd','rounds','scene','sustained'].includes(duration.kind)) ||
-                    (['turns','turnEnd','rounds'].includes(duration.kind) && (!Number.isSafeInteger(duration.amount) || duration.amount < 1))) throw Error('Duração de condição inválida.');
+                if (!(passiveProtection||['turns','turnEnd','rounds','scene','sustained','manual','combat','turnsOrManual'].includes(duration.kind)) ||
+                    (['turns','turnEnd','rounds','combat','turnsOrManual'].includes(duration.kind) && typeof duration.amount!=='string' && (!Number.isSafeInteger(duration.amount) || duration.amount < 1))) throw Error('Duração de condição inválida.');
+                if(typeof duration.amount==='string')validateFormula(duration.amount,'Duração');
                 const maintenance=Object.hasOwn(step.condition,'maintenance')?step.condition.maintenance:[];
                 validateCosts(maintenance);
                 if (maintenance.length && ((step.recipient??'self')!=='self'||!['turns','sustained'].includes(duration.kind))) throw Error('A manutenção atual exige condição própria com duração em turnos ou sustentada.');
@@ -421,6 +439,7 @@ export function compileUniversalAbility(data) {
             } else if (step.damageType !== undefined || step.damageOrigin !== undefined) throw Error(`${step.id}: tipo e origem exigem a operação Dano.`);
             if(step.operation!=='damage'&&step.hits!==undefined)throw Error('Número de golpes exige dano.');
             if(!['damage','contest'].includes(step.operation)&&step.opposed!==undefined)throw Error('Ataque contestado exige uma etapa de dano.');
+            if(step.requiredDecision!==undefined&&(step.operation!=='narrative'||typeof step.requiredDecision!=='boolean'))throw Error('Confirmação obrigatória exige decisão do mestre.');
             if(step.operation!=='narrative'&&step.instruction!==undefined)throw Error('A instrução exige decisão do mestre.');
             if(step.operation!=='teleport'&&(step.distance!==undefined||step.movementMode!==undefined))throw Error('Distância e modo exigem deslocamento especial.');
             if(step.operation!=='summon'&&step.summon!==undefined)throw Error('O NPC modelo exige invocação.');
@@ -516,6 +535,10 @@ export function compileUniversalAbility(data) {
         return {...activation, costs: structuredClone(activation.costs ?? []), options: structuredClone(options), tests: structuredClone(tests),
             requirements: requirements.length ? structuredClone(requirements) : [], steps: ordered};
     });
+    for(const activation of plans){
+        if(activation.ownEffect&&!plans.some(plan=>plan.steps.some(step=>step.id===activation.ownEffect.step&&step.condition)))
+            throw Error('O requisito precisa apontar para uma condição da própria habilidade.');
+    }
     const shared=new Map();
     for(const plan of plans){
         const rule=plan.sharedUse;if(!rule)continue;
@@ -551,6 +574,9 @@ export function universalConditionMechanics(condition) {
     const mechanics=condition.blocks?.length?[{blocksAction:true,blockedActionTypes:condition.blocks}]:[];
     const bonus=condition.testBonus;
     if(bonus)mechanics.push({kind:'testBonus',scope:resolveTestKey(bonus.test),delta:bonus.value,name:condition.name});
+    for(const [attributeKey,delta] of Object.entries(condition.attributeDeltas??{})){
+        if(delta)mechanics.push({kind:'attribute',attributeKey,delta});
+    }
     if(condition.attributeBonus)mechanics.push({kind:'attribute',attributeKey:condition.attributeBonus.key,delta:condition.attributeBonus.delta});
     if(condition.incomingAttackAdvantage)mechanics.push({kind:'incomingAttackAdvantage'});
     return mechanics;
@@ -572,7 +598,7 @@ export function describeUniversalStep(step, plan) {
     const effect = independent??(step.operation==='protection'&&duration?.kind==='passive' ? protectionSummary+' (passiva)' : step.operation === 'summon' ? `invocar ${summonPreviewName(step.summon)} até ${step.summon.range} m (${step.summon.kind==='rounds'?step.summon.rounds+' rodada(s)':step.summon.kind==='untilEnd'?'até encerramento':'sustentada'})` :
         step.operation==='disarm'?'desequipar uma arma do alvo':step.operation === 'teleport' ? `${step.movementMode==='safeWalk'?'mover sem provocar reações de ataque':'teletransportar'} até ${step.distance} m` : step.operation === 'narrative' ? `decisão do mestre: ${step.instruction}` :
         step.operation === 'modifier' && !duration ? `${modified} ${step.value>=0?'+':''}${step.value} enquanto a habilidade estiver na ficha` : ['condition','modifier','protection'].includes(step.operation)
-        ? `${step.operation==='modifier'?modified+' '+(step.value>=0?'+':'')+step.value:'aplicar '+step.condition.name+(protectionSummary?' ('+protectionSummary+')':'')} (${step.recipient==='area'&&plan.area?.persistence?'enquanto permanecer na aura':duration.kind === 'scene' ? 'até o fim da cena' : duration.kind==='sustained'?'sustentada':duration.kind==='turnEnd'?`até o fim do turno próprio seguinte (+${duration.amount-1})`:duration.amount+(duration.kind==='rounds'?' rodada(s)':' turno(s)')})${step.condition.stackLimit?` — até ${step.condition.stackLimit} acúmulo(s)`:''}${step.condition.maintenance?.length?' — manutenção: '+step.condition.maintenance.map(cost=>`${cost.value} de ${universalResources[cost.resource]}`).join(' + '):''}`
+        ? `${step.operation==='modifier'?modified+' '+(step.value>=0?'+':'')+step.value:'aplicar '+step.condition.name+(protectionSummary?' ('+protectionSummary+')':'')} (${step.recipient==='area'&&plan.area?.persistence?'enquanto permanecer na aura':duration.kind === 'scene' ? 'até o fim da cena' : duration.kind==='sustained'?'sustentada':duration.kind==='manual'?'até encerrar':duration.kind==='combat'?'até o fim do combate ou '+duration.amount+' rodada(s) sem combate':duration.kind==='turnsOrManual'?duration.amount+' turno(s) em combate ou até encerrar':duration.kind==='turnEnd'?`até o fim do turno próprio seguinte (+${duration.amount-1})`:duration.amount+(duration.kind==='rounds'?' rodada(s)':' turno(s)')})${step.condition.stackLimit?` — até ${step.condition.stackLimit} acúmulo(s)`:''}${step.condition.maintenance?.length?' — manutenção: '+step.condition.maintenance.map(cost=>`${cost.value} de ${universalResources[cost.resource]}`).join(' + '):''}`
         : step.operation === 'damage' ? `${step.hits>1?step.hits+' golpes de ':''}${step.value} de dano de tipo ${step.damageType}${step.damageOrigin?' de origem '+universalDamageOrigins[step.damageOrigin].toLowerCase():''}` : `${universalOperations[step.operation]} ${universalResources[step.resource]} em ${step.value}`);
     const repetition=step.periodic?(step.periodic.kind==='scene'?' · periódico até o fim da cena':' · periódico por '+step.periodic.amount+' turnos') : '';
     const redirect=step.condition?.redirectPercent?`; transfere ${step.condition.redirectPercent}% do dano ao conjurador`:'';
@@ -643,7 +669,7 @@ function substitute(formula, read) {
 }
 
 export async function planUniversalResourceChanges(activation, stats, evaluate = async formula => evaluateArithmetic(formula), {
-    resistance, protectDamage, manualDamage, onOutcome=()=>{}, onFluxChange=()=>{}, onPeriodic=()=>{}, sourceStats = stats, onResistance = () => {}, onCondition, decide, teleport, disarm, oppose, summon, performTest, requestDc, choose, outcomeLedger=new Map(), sourceLedger=outcomeLedger, usedBranches=new Set(),allResultSteps=activation.steps,targetCount = 0, eventDamage, damageFormulaFor
+    resistance, protectDamage, manualDamage, onOutcome=()=>{}, onFluxChange=()=>{}, onPeriodic=()=>{}, sourceStats = stats, onResistance = () => {}, onCondition, decide, teleport, disarm, oppose, summon, performTest, requestDc, choose, outcomeLedger=new Map(), sourceLedger=outcomeLedger, usedBranches=new Set(),allResultSteps=activation.steps,targetCount = 0, eventDamage, damageFormulaFor, inCombat=false
 } = {}) {
     const current = new Map();
     const read = key => {
@@ -743,14 +769,16 @@ export async function planUniversalResourceChanges(activation, stats, evaluate =
         }
         if(step.operation==='teleport'){
             if(!teleport)throw Error('Teletransporte indisponível.');
-            await teleport(step);
+            const distance=typeof step.distance==='string'?await evaluate(substitute(step.distance,readFormula),step,index??0):step.distance;
+            if(!Number.isFinite(distance)||distance<=0)throw Error('A distância disponível precisa ser positiva.');
+            await teleport({...step,distance});
             save(step.id,index??0,{success:true,failure:false});
             return;
         }
         if(step.operation==='narrative'){
             if(!decide)throw Error('Decisão do mestre indisponível.');
             const decision=await decide(step);
-            if(typeof decision!=='boolean')throw Error('Ativação cancelada pelo mestre.');
+            if(typeof decision!=='boolean'||step.requiredDecision&&!decision)throw Error('Ativação cancelada pelo mestre.');
             if(!decision){if(!skipped.has(step.id))skipped.set(step.id,new Set());skipped.get(step.id).add(index);}
             save(step.id,index??0,{success:decision,failure:!decision});
             return;
@@ -788,7 +816,15 @@ export async function planUniversalResourceChanges(activation, stats, evaluate =
         }
         if (['condition','protection'].includes(step.operation)) {
             if (!onCondition) throw Error('Aplicação de condição indisponível.');
-            onCondition(step);
+            const duration=step.condition.duration;
+            const amount=duration.kind==='combat'&&inCombat?1:typeof duration.amount==='string'?await evaluate(substitute(duration.amount,readFormula),step,index??0):duration.amount;
+            if(amount!==undefined&&(!Number.isSafeInteger(amount)||amount<1))throw Error('Duração calculada inválida.');
+            const factors=step.condition.attributeFactors??{};
+            const attributeDeltas=Object.fromEntries(Object.entries(factors).map(([key,factor])=>{
+                const value=read(key),scaled=value*factor;
+                return [key,(key==='deslocamentonumero'?scaled:Math.floor(scaled))-value];
+            }));
+            onCondition({...step,condition:{...step.condition,attributeDeltas,duration:{...duration,...(amount===undefined?{}:{amount})}}});
             if(!testResult)save(step.id,index??0,{success:true,failure:false});
             return;
         }

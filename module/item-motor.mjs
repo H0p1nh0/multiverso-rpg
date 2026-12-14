@@ -1,3 +1,4 @@
+import {naturalDamageDice,naturalBlockBonus} from './configurable-combat.mjs';
 import {combatCard,combatMetric,combatRolls,rollDetails} from './compact-combat-card.mjs';
 import {attackDeliveries} from './attack-reaction-config.mjs';
 import {acquireUniversalAuthority,verifyUniversalServerAuthority,releaseUniversalAuthority} from './universal-authority.mjs';
@@ -32,7 +33,7 @@ export function itemMotorConfig(item){
   syncRequired:raw.syncRequired===true,synced:raw.synced===true,action:String(raw.action||'acao'),
   attackMode:Object.hasOwn(attackModes,raw.attackMode)?raw.attackMode:'',attackReach:Number(raw.attackReach)>0?Number(raw.attackReach):null,
   attackDelivery:Object.hasOwn(attackDeliveries,raw.attackDelivery)?raw.attackDelivery:'',
-  attackFormula:String(raw.attackFormula||'d20 + força'),damageFormula:String(raw.damageFormula||'1d6'),
+  attackFormula:String(raw.attackFormula||'d20 + força'),damageFormula:String(raw.damageFormula||'1d6'),naturalProgression:raw.naturalProgression??null,
   guaranteedEnabled:raw.guaranteedEnabled===true,guaranteedBase:String(raw.guaranteedBase||'forcanumero'),guaranteedInterval:[1,2,3,4].includes(Number(raw.guaranteedInterval))?Number(raw.guaranteedInterval):4,guaranteedBonus:String(raw.guaranteedBonus??'0'),
   damageType:String(raw.damageType||'fisico'),customDamageType:String(raw.customDamageType||''),critical:String(raw.critical??(raw.criticalMultiplier?`${raw.criticalMultiplier}x`:'20')),criticalMultiplier:Math.max(1,number(raw.criticalMultiplier||2)),
   enableAttack:raw.enableAttack===undefined?raw.kind==='ataque':raw.enableAttack===true,enableRecovery:raw.enableRecovery===undefined?raw.kind==='recuperacao':raw.enableRecovery===true,enableCast:raw.enableCast===undefined?raw.kind==='conjurar':raw.enableCast===true,
@@ -309,9 +310,11 @@ export async function dispatchItemEvent(item,event){
  await runSpecialEffects(item,cfg,event);
 }
 export function itemDefenseBonus(actor,type){
- return [...(actor?.items??[])].filter(i=>i.type==='equipamento'&&i.system?.equipado&&number(i.system?.quantidade)>0)
+ const equipped=[...(actor?.items??[])].filter(i=>i.type==='equipamento'&&i.system?.equipado&&number(i.system?.quantidade)>0)
  .filter(i=>{const cfg=itemMotorConfig(i);return !cfg.syncRequired||cfg.synced;})
  .flatMap(i=>itemMotorConfig(i).protections||[]).filter(p=>p.type===type).reduce((sum,p)=>sum+number(p.value),0);
+ const natural=type==='bloqueio'?naturalBlockBonus(actor):0;
+ return natural>0?Math.max(equipped,natural):equipped;
 }
 async function consumeItem(item,cfg){
  if(cfg.chargesEnabled){
@@ -410,11 +413,12 @@ async function resolveAttackCard(message,operation){
   const criticalRule=parseItemCritical(cfg.critical);
   const natural=current.natural;
   const critical=Number.isInteger(natural)&&natural>=criticalRule.threshold;
-  const damage=await rollFormula(cfg.damageFormula,actor);
+  const damageFormula=naturalDamageDice(actor,cfg.naturalProgression)??cfg.damageFormula;
+  const damage=await rollFormula(damageFormula,actor);
   const base=Math.max(0,Math.floor(Number(damage.total)));
   let extraRoll=null;
   if(critical&&criticalRule.mode==='extra'){
-   const die=criticalDamageBonusDie(cfg.damageFormula);
+   const die=criticalDamageBonusDie(damageFormula);
    if(die)extraRoll=await rollFormula(die,actor);
   }
   const computed=critical&&criticalRule.mode==='multiplier'?Math.floor(base*criticalRule.multiplier):base+Math.max(0,number(extraRoll?.total));
@@ -556,7 +560,7 @@ async function publishNativeWeaponRoll(item,attack,attackFormula,cfg,current,mes
  const attackState={status:'pending',itemUuid:item.uuid,targetUuid:current.targetUuid||'',targetName:current.targetName||'',
   attackFormula,attackTotal:Number(attack.total),natural:Number.isInteger(natural)?natural:null,
   ...(profile.mode&&current.targetUuid&&tick&&game.users?.activeGM?{reactionWindow:{expires:Date.now()+600000,tick}}:{}),
-  attackConfig:{critical:cfg.critical,damageFormula:cfg.damageFormula,damageOrigin:profile.origin,damageType:cfg.damageType,
+  attackConfig:{critical:cfg.critical,damageFormula:cfg.damageFormula,naturalProgression:cfg.naturalProgression,damageOrigin:profile.origin,damageType:cfg.damageType,
     customDamageType:cfg.customDamageType,guaranteedEnabled:cfg.guaranteedEnabled,guaranteedBase:cfg.guaranteedBase,
     guaranteedInterval:cfg.guaranteedInterval,guaranteedBonus:cfg.guaranteedBonus},profile};
  const payload={content:nativeCombatCard(item,attackState,attack),rolls:[attack]};
@@ -685,10 +689,15 @@ function damageExpression(cfg,actor,natural){
  return {formula,critical,rule,guaranteed};
 }
 export async function rollPendingWeaponDamage(messageId,item,current){
- const cfg=current.attackConfig,actor=item.parent;
- if(!cfg)throw Error('Configuração do ataque não encontrada.');
+ const actor=item.parent;
+ if(!current.attackConfig)throw Error('Configuração do ataque não encontrada.');
+ const cfg={...current.attackConfig};
+ cfg.damageFormula=naturalDamageDice(actor,cfg.naturalProgression)??cfg.damageFormula;
  const info=damageExpression(cfg,actor,current.natural);
- const damage=new Roll(current.defense?.choice==='esquiva'&&current.defense.partial?'floor(('+info.formula+')/2)':info.formula,actor.system?.toObject?.()??{});
+ let formula=current.defense?.choice==='esquiva'&&current.defense.partial?'floor(('+info.formula+')/2)':info.formula;
+ const reduction=Number(current.defense?.naturalReduction??0);
+ if(Number.isFinite(reduction)&&reduction>0)formula='max(0, ('+formula+') - '+reduction+')';
+ const damage=new Roll(formula,actor.system?.toObject?.()??{});
  await damage.evaluate();
  const total=Math.max(0,Math.floor(Number(damage.total)));
  if(!Number.isFinite(total))throw Error('A rolagem de dano retornou um valor inválido.');

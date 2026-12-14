@@ -164,11 +164,24 @@ export async function expireUniversalRoundConditions(combat,round,ended=false){
  for(const actor of actors.values()){
   const entries=readTracked(actor);
   const expired=entries.filter(entry=>entry.combatId===combat.id&&
-    ((ended&&entry.universalTurnEnd)||(Number.isSafeInteger(entry.universalExpiresRound)&&(ended||entry.universalExpiresRound<=round))));
+    ((ended&&(entry.universalTurnEnd||entry.universalUntilCombatEnds))||(Number.isSafeInteger(entry.universalExpiresRound)&&(ended||entry.universalExpiresRound<=round))));
   if(!expired.length)continue;
   for(const entry of expired)await endMaintainedEffect(actor,entry);
   const ids=new Set(expired.map(entry=>entry.id));
   await actor.setFlag(NS,'trackedDurations',readTracked(actor).filter(entry=>!ids.has(entry.id)));
+ }
+}
+async function bindNarrativeConditionsToCombat(combat){
+ if(game.users?.activeGM?.id!==game.user?.id)return;
+ const participants=new Map(Array.from(combat.combatants??[]).filter(member=>member.actor?.uuid)
+  .map(member=>[member.actor.uuid,member.actor]));
+ for(const actor of participants.values()){
+  const tracks=readTracked(actor);
+  if(!tracks.some(entry=>entry.universalCombatOnStart))continue;
+  await actor.setFlag(NS,'trackedDurations',tracks.map(entry=>entry.universalCombatOnStart?{
+   ...entry,mode:'combat',sceneBound:false,narrativeDuration:false,combatId:combat.id,
+   universalCombatOnStart:false,universalUntilCombatEnds:true
+  }:entry));
  }
 }
 async function processEnteringTurn(combat,arrival={round:combat?.round,turn:combat?.turn,member:combat?.combatant}){
@@ -179,6 +192,7 @@ async function processEnteringTurn(combat,arrival={round:combat?.round,turn:comb
  if(startedTicks.get(combat.id)===tick)return;
  startedTicks.set(combat.id,tick);
  if(game.users?.activeGM?.id===game.user?.id&&advancedUniversalRounds.get(combat.id)!==arrival.round){
+  await bindNarrativeConditionsToCombat(combat);
   await expireUniversalRoundConditions(combat,arrival.round);
   advancedUniversalRounds.set(combat.id,arrival.round);
  }

@@ -3,6 +3,7 @@ import {debilitatedDefensePenalty} from './bleeding-condition.mjs';
 import {passiveTests} from './passive-bonuses.mjs';
 import {resolveTestKey} from './pericia-fields.mjs';
 import {resolveTestMarks} from './test-marks.mjs';
+import {abilityAction} from './configurable-combat.mjs';
 import {activityOf,actionStatus,reserveAction,refundAction,ACTION_LABELS} from './action-economy.mjs';
 import {reactionStatus,spendReaction,refundReaction} from './reaction-combat.mjs';
 // Multiverso V8 — motor nativo do teste. Regras da macro original fornecida por Hope.
@@ -62,6 +63,12 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   const native=passiveTests(actor,name);
   if(native.errors.length){ui.notifications.error(native.errors.join(' '));return null;}
   const sources=[...(passive.fontes??[]),...(passive.modificadores??[]),...native.fixed,...native.optional];
+  for(const item of actor.items??[]){
+    if(!['habilidadeClasse','habilidadeEspecie'].includes(item.type))continue;
+    const bonus=item.getFlag?.('multiverso-rpg','optionalTestBonus');
+    if(resolveTestKey(bonus?.test)===key&&Number.isSafeInteger(bonus.value)&&bonus.value>0&&bonus.value<=100)
+      sources.push({tipo:'bonus',item:item.name,formula:String(bonus.value),definicao:'escolhido'});
+  }
   if(attackAdvantage)sources.push({tipo:'vantagem',item:'Reforço do ataque',definicao:'fixo'});
   if(Number.isSafeInteger(attackAdjustment)&&attackAdjustment)
     sources.push({tipo:attackAdjustment>0?'bonus':'penalidade',item:'Vínculo entre criaturas',formula:String(Math.abs(attackAdjustment)),definicao:'fixo'});
@@ -101,11 +108,14 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
   const optionAction=group=>{
     const rows=group.indices.map(index=>optional[index]);
     const items=rows.filter(row=>!row.alreadyActivated).map(row=>row.sourceId?actor.items?.get(row.sourceId):null).filter(Boolean);
-    const kinds=[...new Set(items.map(activityOf).filter(Boolean))];
-    return kinds.length>1?'incompativel':kinds[0]??'';
+    const actions=items.map(item=>abilityAction(item,activityOf(item))).filter(result=>result.action);
+    const kinds=new Set(actions.map(result=>result.action));
+    return {activity:kinds.size>1?'incompativel':kinds.values().next().value??'',
+      available:actions.every(result=>result.available),exactMovement:actions.some(result=>result.convertedMovement)};
   };
   const optionStatus=group=>{
-    const activity=optionAction(group);
+    const {activity,available,exactMovement}=optionAction(group);
+    if(!available)return {ok:false,activity,reason:'A reação convertida só pode ser usada no próprio turno.'};
     if(!activity)return {ok:true,activity:''};
     if(activity==='incompativel')return {ok:false,activity,reason:'Efeitos com ações incompatíveis.'};
     if(!game.combat?.started)return {ok:true,activity};
@@ -113,8 +123,8 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
       const reaction=reactionStatus(actor);
       return {ok:reaction.ok,activity,reason:reaction.ok?'':reaction.reason==='not-combatant'?'O personagem não participa do combate.':'Reações indisponíveis.'};
     }
-    const status=actionStatus(actor,activity);
-    return {ok:status.ok,activity,reason:status.reason??''};
+    const status=actionStatus(actor,activity,game.combat,{exactMovement});
+    return {ok:status.ok,activity,exactMovement,reason:status.reason??''};
   };
   const optionRows=group=>group.indices.map(index=>optional[index]);
   const optionLabel=group=>{
@@ -192,7 +202,7 @@ export async function rollOriginalResistance(actor,name,forcedKey=null,{silent=f
     if(!state.ok){await refund();ui.notifications.warn(`${group.item}: ${state.reason}`);return null;}
     if(!state.activity||!game.combat?.started||['livre','passiva'].includes(state.activity))continue;
     try{
-      const receipt=state.activity==='reacao'?await spendReaction(actor):await reserveAction(actor,state.activity);
+      const receipt=state.activity==='reacao'?await spendReaction(actor):await reserveAction(actor,state.activity,game.combat,{exactMovement:state.exactMovement});
       if(!receipt.ok){await refund();ui.notifications.warn(`${group.item}: ${receipt.reason??'Ação indisponível.'}`);return null;}
       if(receipt.consumed)receipts.push({activity:state.activity,receipt});
     }catch(error){await refund();console.error('Multiverso | Falha ao consumir ação da opção do teste',error);ui.notifications.error('Não foi possível registrar a ação deste teste.');return null;}

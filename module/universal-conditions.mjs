@@ -17,6 +17,8 @@ export function planUniversalConditions(actor, item, steps, periods=[]) {
         const marker=maintainedMarkerData(entry);
         if(severity)marker.flags[UNIVERSAL_SCOPE].universalBleeding=severity;
         if(condition.rule==='debilitated')marker.flags[UNIVERSAL_SCOPE].universalDebilitated=true;
+        if(condition.abilityActionMap)marker.flags[UNIVERSAL_SCOPE].abilityActionMap=condition.abilityActionMap;
+        if(condition.resourceDamageMaximum)marker.flags[UNIVERSAL_SCOPE].resourceDamageMaximum=true;
         if(condition.wounds)marker.flags[UNIVERSAL_SCOPE].universalWoundLink={id:entry.id,baseline:woundCounter(actor),receiverUuid:item.parent.uuid,...condition.wounds};
         if(condition.redirectPercent)marker.flags[UNIVERSAL_SCOPE].universalDamageRedirect={recipientUuid:item.parent.uuid,percent:condition.redirectPercent};
         return marker;
@@ -25,8 +27,10 @@ export function planUniversalConditions(actor, item, steps, periods=[]) {
         const condition = step.condition;
         const combat=game.combat;
         const tracksOwnTurn=combat?.combatants?.find(member=>member.actor?.uuid===actor.uuid||member.actor?.id===actor.id);
-        const narrativeDuration=condition.duration.kind==='scene'||!combat?.started||
-            (condition.duration.kind!=='rounds'&&!tracksOwnTurn);
+        const manual=condition.duration.kind==='manual'||condition.duration.kind==='turnsOrManual'&&!combat?.started;
+        const combatDuration=condition.duration.kind==='combat'&&combat?.started;
+        const narrativeDuration=!manual&&!combatDuration&&(condition.duration.kind==='scene'||!combat?.started||
+            (condition.duration.kind!=='rounds'&&!tracksOwnTurn));
         const group=condition.stackGroup?.trim();
         const bleeding=condition.rule==='bleeding';
         let matches=after.filter(entry=>live.has(entry.id)&&(bleeding ? !!entry.universalBleeding :
@@ -55,12 +59,15 @@ export function planUniversalConditions(actor, item, steps, periods=[]) {
         const name=bleeding?(severity===2?'Hemorragia':'Sangrando'):condition.name;
         const [entry] = planTrackedEntries({actor,item,effects:[{
             type:'condicao',index:0,conditionName:name,conditionMechanics:mechanics,
-            cadence:'maintained',duration:condition.duration.kind==='turnEnd'?{...condition.duration,kind:'turns'}:condition.duration
-        }],narrativeDuration:true,...(narrativeDuration||condition.duration.kind==='rounds'?{combat:null}:{})});
+            cadence:'maintained',duration:manual?{kind:'sustained'}:condition.duration.kind==='combat'?{...condition.duration,kind:'rounds'}:['turnEnd','turnsOrManual'].includes(condition.duration.kind)?{...condition.duration,kind:'turns'}:condition.duration
+        }],narrativeDuration:true,...(manual||combatDuration||narrativeDuration||condition.duration.kind==='rounds'?{combat:null}:{})});
         entry.name = name;
         if(condition.wounds)entry.maintainedEffect={...entry.maintainedEffect,wounds:{...condition.wounds}};
         if(condition.protection)entry.maintainedEffect={...entry.maintainedEffect,trackingId:entry.id,protection:{...condition.protection}};
         if(narrativeDuration){entry.narrativeDuration=true;entry.remaining=entry.total;}
+        if(condition.duration.kind==='combat'&&!combatDuration)entry.universalCombatOnStart=true;
+        if(manual||combatDuration){entry.sceneBound=false;entry.mode=manual?'manual':'combat';}
+        if(combatDuration){entry.combatId=combat.id;entry.universalUntilCombatEnds=true;}
         if(severity)entry.universalBleeding=severity;
         entry.universalStep = step.id;
         if(group)entry.universalStackGroup=group;

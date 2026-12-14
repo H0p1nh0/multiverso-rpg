@@ -1,10 +1,12 @@
 import {compileUniversalAbility,describeUniversalStep,universalAbilityOf,universalActions,universalRecharges,universalResources} from './universal-effects.mjs';
+import {abilityAction} from './configurable-combat.mjs';
 import {fluxById} from './extra-flux.mjs';
 
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const plural=(amount,unit)=>amount+' '+unit+(amount===1?'':'s');
 const duration=d=>d.kind==='scene'?'Até o fim da cena':d.kind==='sustained'?'Sustentada':
-    d.kind==='turnEnd'?'Até o fim de '+plural(d.amount,'turno'):plural(d.amount,d.kind==='rounds'?'rodada':'turno');
+    d.kind==='manual'?'Até encerrar':d.kind==='combat'?'Até o fim do combate, ou '+plural(d.amount,'rodada')+' sem combate':
+    d.kind==='turnsOrManual'?plural(d.amount,'turno')+' em combate, ou até encerrar':d.kind==='turnEnd'?'Até o fim de '+plural(d.amount,'turno'):plural(d.amount,d.kind==='rounds'?'rodada':'turno');
 
 export function universalActivationSummary(item){
     const definition=universalAbilityOf(item);
@@ -14,7 +16,7 @@ export function universalActivationSummary(item){
         const durations=new Set(activation.steps.flatMap(step=>step.condition?[duration(step.condition.duration)]:step.periodic?[duration(step.periodic)]:step.summon?[duration({...step.summon,amount:step.summon.rounds})]:[]));
         if(activation.area?.persistence)durations.add(duration(activation.area.persistence));
         return {id:activation.id,name:activation.label,manual:activation.action!=='passiva'&&(!activation.trigger||activation.trigger==='manual'),
-            fields:[['Ação',universalActions[activation.action]],['Custo',costs(activation.costs)],
+            fields:[['Ação',universalActions[abilityAction(item,activation.action).action]],['Custo',costs(activation.costs)],
                 ['Reforços',activation.options.map(option=>option.label+' ('+costs(option.costs)+')').join(' · ')],
                 ['Alcance',activation.range?activation.range+' m':activation.area?activation.area.size+' m de área':'Conforme o efeito'],
                 ['Duração',activation.action==='passiva'?'Passiva':[...durations].join(' · ')||'Instantânea'],

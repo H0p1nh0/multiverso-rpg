@@ -57,6 +57,9 @@ function trackedInfo(t){
   if(!t)return '';
   if(t.maintainedEffect?.condition&&/inspirad/i.test(String(t.name??'')))return 'Até o fim da cena ou até ser consumido';
   if(t.mode==='sustained')return 'Sustentado';
+  if(t.mode==='manual')return 'Até encerrar';
+  if(t.mode==='combat')return 'Até o fim do combate';
+  if(t.universalCombatOnStart)return t.remaining===1?'1 rodada narrativa restante':t.remaining+' rodadas narrativas restantes';
   if(t.universalExpiresRound&&game.combats?.get(t.combatId)){
     const remaining=Math.max(0,t.universalExpiresRound-game.combats.get(t.combatId).round);
     return remaining===1?'1 rodada restante':remaining+' rodadas restantes';
