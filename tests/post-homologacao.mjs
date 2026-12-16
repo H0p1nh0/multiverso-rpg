@@ -5,6 +5,7 @@ import {compileUniversalAbility,manualActivationChoices,resolveManualActivation,
 import {activationClassification,castIsHostileMagic} from '../module/spell-interception.mjs';
 import {isNaturalAttack,naturalAttacksOf,weaponDamageFormulaLabel,weaponTargetChoices} from '../module/item-motor.mjs';
 import {rollDetails} from '../module/compact-combat-card.mjs';
+import {changeUniversalEffect} from '../module/universal-editor.mjs';
 
 const itemWith=(type,flags={},props={})=>({type,system:{props},getFlag:(_scope,key)=>flags[key]});
 const definition=activations=>({schemaVersion:1,name:'Habilidade',activations});
@@ -16,6 +17,10 @@ test('uso narrativo preserva custos, usos por cena e duração sem efeito artifi
  assert.equal(active.durationText,'Até o fim da cena');
  assert.deepEqual(await planUniversalResourceChanges(active,{sta:10}),{sta:7});
  await assert.rejects(planUniversalResourceChanges(active,{sta:2}),/insuficiente/);
+ const legacy=definition([{id:'uso',label:'Usar',action:'acao',costs:active.costs,usage:active.usage,
+  steps:[{id:'cura',operation:'recover',resource:'pv',value:1}]}]);
+ const [afterRemoval]=changeUniversalEffect(legacy,0,0,'remove').activations;
+ assert.deepEqual(afterRemoval,{...legacy.activations[0],narrative:true,steps:[]});
 });
 
 test('uma opção manual seleciona exatamente a modalidade elegível de acordo com o Fluxo efetivo',()=>{

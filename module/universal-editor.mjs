@@ -174,7 +174,13 @@ export function changeUniversalEffect(data,index,stepIndex,command){
     const steps=next.activations[index].steps;
     if(command==='remove'){
         steps.splice(stepIndex,1);
-        if(!steps.length&&!next.activations[index]?.bond&&!next.activations[index].narrative)next.activations.splice(index,1);
+        const activation=next.activations[index];
+        if(!steps.length&&!activation.bond&&!activation.narrative){
+            const manual=!activation.trigger||activation.trigger==='manual';
+            if(manual&&activation.action!=='passiva'&&(activation.action!=='livre'||activation.costs?.length||
+                activation.usage||activation.durationText))activation.narrative=true;
+            else next.activations.splice(index,1);
+        }
     }else editAdvancedAbility(next,{dataset:{list:`activations.${index}.steps.${stepIndex}`,listAction:command}});
     if(!next.activations.length)return null;
     compileUniversalAbility(next);
