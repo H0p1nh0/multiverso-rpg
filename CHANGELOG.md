@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.2 — 2026-12-16
+
+### Motor Universal
+
+- Habilidades narrativas podem consumir ações e recursos, registrar usos e recargas e publicar a descrição sem efeitos automatizados. As configurações de uso podem ser preservadas ao remover o último efeito.
+- O cadastro de reações a ataques fica acessível em **Cadastrar novo efeito**.
+- Natureza da ativação e classificação da interação passaram a campos independentes. Cadastros antigos continuam sendo interpretados e magias Friendly permanecem fora da oferta automática de contramágica.
+- Modalidades selecionadas por pré-requisitos podem aparecer sob um único botão. Modificadores temporários podem alterar atributos efetivos e categorias de ação conforme o cadastro.
+
+### Combate e fichas
+
+- Ataques naturais podem ser vinculados a traços de espécie, usam o fluxo de ataque básico e podem ser adicionados aos favoritos. A progressão de dados e a defesa natural usam os atributos efetivos.
+- Esquiva e Bloqueio na ficha usam o mesmo cálculo das rolagens. Os cards mostram as fórmulas numéricas usadas, inclusive o dano garantido.
+- O seletor prioriza alvos marcados elegíveis e inclui tokens visíveis na cena sem conceder acesso à ficha do alvo.
+- O cadeado identifica controles bloqueados com cursor e tooltip próprios. Cartões de Descanso Curto e Intensivo preservam os nomes dos Fluxos em painéis estreitos.
+
 ## 1.1.1 — 2026-12-06
 
 ### Fichas e usabilidade
