@@ -1,3 +1,4 @@
+import {isNaturalAttack,naturalAttacksOf,useNaturalAttack} from './item-motor.mjs';
 import {applySheetEditingState,availableSheetTab,rememberSheetView,sheetView} from './actor-sheet-view.mjs';
 import {bindAbilityOrder,canSortAbilities,compareAbilities} from './ability-order.mjs';
 import {sourceForTrait,hasActiveTraitEffects,activateTraitEffects,deleteTraitEffects,isTraitEffectSource} from './trait-effect-links.mjs';
@@ -108,6 +109,7 @@ function details(actor,item,activeTab='descricao'){
     return `<details class="mv-ab-effect"><summary><i class="fa-solid fa-sparkles"></i><strong>${ESC(e.name)}</strong><i class="fa-solid fa-angle-down"></i></summary><div>${meta?`<div class="mv-ab-effect-meta">${meta}</div>`:''}${e.detail?`<p>${ESC(e.detail)}</p>`:''}</div></details>`;
   }).join('')}</section>`:'<div class="mv-ab-no-effects"><i class="fa-regular fa-circle-check"></i><p>Não há efeitos cadastrados neste registro.</p></div>';
   const actionable=skillTypes.has(item.type)||hasActiveTraitEffects(item);
+  const naturalAttacks=naturalAttacksOf(item);
   const buttons=item.getFlag?.('multiverso-rpg','spellReactionV1')?'<small>Reação automática em combate</small>':s.activations?s.activations.filter(row=>row.manual).map(row=>'<button type="button" class="mv-ab-action-primary" data-mv-ab-use="'+ESC(item.id)+'" data-mv-activation="'+ESC(row.id)+'">'+ESC(row.name)+'</button>').join(''):actionable?`<button type="button" class="mv-ab-action-primary" data-mv-ab-use="${ESC(item.id)}"><i class="fa-solid fa-play"></i> ${skillTypes.has(item.type)?'Usar':'Ativar'}</button>`:'';
   const buttonFor=(e)=>`<button type="button" class="mv-ab-action-primary" data-mv-ab-effect-use="${e.index}" data-mv-ab-id="${ESC(item.id)}"><i class="fa-solid fa-play"></i> ${ESC(e.name)}${e.cost?' · '+ESC(e.cost):''}</button>`;
   const effectButtons=s.effects.filter(e=>item.system.props?.[`mvShowUseButton${e.index}`]==='sim').map(buttonFor).join('');
@@ -118,6 +120,7 @@ function details(actor,item,activeTab='descricao'){
     </div>
     <div class="mv-ab-top-actions" aria-label="Ações da habilidade">
       ${buttons}
+      ${naturalAttacks.map(attack=>`<button type="button" class="mv-ab-action-primary" data-mv-ab-use="${ESC(attack.id)}">${ESC(attack.name)}</button>${game.user?.isGM&&game.combat?.started?`<button type="button" data-mv-ab-use="${ESC(attack.id)}" data-mv-counterattack="true">Contra-atacar com ${ESC(attack.name)}</button>`:''}`).join('')}
       <button type="button" data-mv-ab-test="${ESC(item.id)}"><i class="fa-solid fa-flask"></i> Testar habilidade</button>
       <button type="button" class="mv-ab-share" data-mv-ab-share="${ESC(item.id)}"><i class="fa-solid fa-comment-dots"></i> Enviar ao chat</button>
       <button type="button" data-mv-ab-edit="${ESC(item.id)}"><i class="fa-solid fa-pen"></i> Editar</button>
@@ -128,7 +131,7 @@ function details(actor,item,activeTab='descricao'){
       <button type="button" data-mv-ab-detail-tab="efeitos" role="tab" aria-selected="${activeTab==='efeitos'}" class="${activeTab==='efeitos'?'is-active':''}"><i class="fa-solid fa-sparkles"></i> Efeitos ${s.effects.length?`<span class="mv-ab-effect-count">${s.effects.length}</span>`:''}</button>
     </nav>
     <div class="mv-ab-inner-body" role="tabpanel">
-      ${activeTab==='efeitos' ? effectContent : `${s.activations?renderActivationSummary(s.activations):attrs.length?`<div class="mv-ab-stats">${attrs.map(([k,v])=>`<div><span>${ESC(k)}</span><strong>${ESC(v)}</strong></div>`).join('')}</div>`:''}
+      ${activeTab==='efeitos' ? (naturalAttacks.length?'<section class="mv-ab-effects"><h4>Proteção Natural</h4><p>Passiva. O bônus de Bloqueio acompanha a Resistência efetiva.</p></section>':effectContent) : `${s.activations?renderActivationSummary(s.activations):attrs.length?`<div class="mv-ab-stats">${attrs.map(([k,v])=>`<div><span>${ESC(k)}</span><strong>${ESC(v)}</strong></div>`).join('')}</div>`:''}
         ${effectButtons?`<div class="mv-ab-top-actions mv-ab-effect-actions" aria-label="Ativações dos efeitos">${effectButtons}</div>`:''}
         <section class="mv-ab-description"><h4>DESCRIÇÃO</h4><p>${s.description?ESC(s.description):'<span class="mv-ab-muted">Nenhuma descrição cadastrada.</span>'}</p></section>
         <section class="mv-ab-card-preview"><h4>CARTÃO DO CHAT <small>Pré-visualização</small></h4><div class="mv-ab-card-embed">${chatCard(actor,item)}</div></section>`}
@@ -196,7 +199,7 @@ export function bindAbilitiesUI(sheet,root){
   const render=()=>{
     if(searchTimer!==null){clearTimeout(searchTimer);searchTimer=null;}
     const all=currentItems();
-    const items=all.filter(i=>itemTab(i)===state.tab);
+    const items=all.filter(i=>itemTab(i)===state.tab&&!i.getFlag?.(NS,'naturalAttackTrait'));
     const filtered=items.filter(i=>(state.type==='todos'||(state.type==='vantagem'?!isDisadvantage(i)&&i.type!== 'especie':state.type==='desvantagem'?isDisadvantage(i):state.type==='habclasse'?['habilidadeClasse','habilidadeSubclasse'].includes(i.type):i.type===state.type))&&(!state.favorites||isFavorite(actor,i))&&i.name.toLocaleLowerCase('pt-BR').includes(state.query.toLocaleLowerCase('pt-BR')));
     filtered.sort(compareAbilities);
     if(state.selected&&!filtered.some(i=>i.id===state.selected))state.selected=null;
@@ -265,7 +268,8 @@ export function bindAbilitiesUI(sheet,root){
       if(action('use')){
         if(!owned(actor))throw Error('Sem permissão para executar esta habilidade.');
         const activationId=target.dataset.mvActivation??null;
-        if(skillTypes.has(item.type)||universalAbilityOf(item))await executeNativeEffectTest(item,{activationId});
+        if(isNaturalAttack(item))await useNaturalAttack(item,{counterattack:target.dataset.mvCounterattack==='true'});
+        else if(skillTypes.has(item.type)||universalAbilityOf(item))await executeNativeEffectTest(item,{activationId});
         else await activateTraitEffects(item,{activationId});
       }
       render();

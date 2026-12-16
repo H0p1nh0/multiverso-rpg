@@ -79,6 +79,14 @@ export function defenseModifiers(actor,type,{preview=true}={}){
  const delta=numbers.reduce((sum,effect)=>sum+(effect.mode==='bonus'?1:-1)*Number(effect.formula),-penalty);
  return {conditions,delta,sources:[...(penalty?['Debilitado']:[]),...numbers.map(effect=>effect.name)]};
 }
+export function defenseRollProfile(actor,type,{preview=true}={}){
+ const dodge=type==='esquiva';
+ const npc=actor.type==='npc'?npcDefenseSummary(actor)[type]:null;
+ const base=npc?.base??(dodge?agility(actor):strength(actor));
+ const bonus=npc?.bonus??((dodge?Number(actor.system?.esquivabonus??0):Number(actor.system?.bloqueiobonus??0))+itemDefenseBonus(actor,type));
+ const modifiers=defenseModifiers(actor,type,{preview});
+ return {...modifiers,base,bonus,total:base+bonus+modifiers.delta};
+}
 export async function publishDefenseRoll(actor,type,roll,{succeeded,partial,id,label}={}){
  const title=foundry.utils.escapeHTML(label??(type==='esquiva'?'Esquiva':'Bloqueio'));
  const status=succeeded==null?'':succeeded?' · Sucesso':partial?' · Parcial':' · Falha';
@@ -103,10 +111,8 @@ export async function rollDefense(actor,type,{attack=null,preview=false,availabl
  if((available??reactionStatus(actor,combat).current)<1)throw Error('Reações esgotadas até o início do próximo turno próprio.');
  const dodge=type==='esquiva';
  const title=dodge?'Esquiva':'Bloqueio';
- const npcDefense=actor.type==='npc'?npcDefenseSummary(actor)[type]:null;
- const base=npcDefense?npcDefense.base:(dodge?agility(actor):strength(actor));
- const bonus=npcDefense?npcDefense.bonus:(dodge?Number(actor.system?.esquivabonus??0):Number(actor.system?.bloqueiobonus??0))+itemDefenseBonus(actor,type);
- const modifiers=defenseModifiers(actor,type,{preview:preview&&!weaponDefense});
+ const modifiers=defenseRollProfile(actor,type,{preview:preview&&!weaponDefense});
+ const {base,bonus}=modifiers;
  const choice=decision??await askDialog(`${title}: ${actor.name}`,`<div class="mv-combat-prompt mv-combat-prompt--defense mv-combate-native-dialog">
    <header class="mv-prompt-head">
      <span class="mv-prompt-emblem" aria-hidden="true"><i class="fas ${dodge?'fa-person-running':'fa-shield-alt'}"></i></span>

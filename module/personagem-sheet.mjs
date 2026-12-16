@@ -1,11 +1,11 @@
-import {applySheetEditingState,availableSheetTab,guardSheetEditing,isLiveSheetField,rememberSheetView,saveSheetView,sheetView} from './actor-sheet-view.mjs';
+import {applySheetEditingState,bindSheetLockTooltip,availableSheetTab,guardSheetEditing,isLiveSheetField,rememberSheetView,saveSheetView,sheetView} from './actor-sheet-view.mjs';
 import {applyPortraitFrame,openPortraitFrame} from './portrait-frame.mjs';
-import {defenseModifiers} from './combat-native-ui.mjs';
+import {defenseRollProfile} from './combat-native-ui.mjs';
 import {passiveAttributeBonuses} from './passive-attributes.mjs';
 import {reactionStatus} from './reaction-combat.mjs';
 import {actionStatus} from './action-economy.mjs';
 import {combatUiContext,bindCombatUi} from './combat-native-ui.mjs';
-import {itemDefenseBonus,itemMotorConfig,useItemMotor} from './item-motor.mjs';
+import {isNaturalAttack,itemMotorConfig,useItemMotor,useNaturalAttack} from './item-motor.mjs';
 import {initVisionGeneral} from "./vision-general.mjs";
 import {rememberLastActor} from "./chat-roll-apply.mjs";
 import {readTracked} from './effect-tracking.mjs';
@@ -92,16 +92,14 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     context.portrait = this.actor.img || 'icons/svg/mystery-man.svg';
     context.canEditHero = this.actor.isOwner;
     context.editingStructure = this.canEditStructure;
-    context.esquivaFinal=Number(context.system.agilidadenumero??0)+Number(context.system.esquivabonus??0)+itemDefenseBonus(this.actor,'esquiva');
-    context.bloqueioFinal=Number(context.system.resistencianumero??0)+Number(context.system.bloqueiobonus??0)+itemDefenseBonus(this.actor,'bloqueio');
     const senses=this.actor.getFlag('multiverso-rpg','combatSpecialSensesV1')??{};
     context.combatSense={enabled:senses.enabled===true,name:String(senses.name??'Visão no Escuro').slice(0,64),range:String(senses.range??'').slice(0,64)};
     const combatant=[...(game.combat?.combatants??[])].find(c=>c.actorId===this.actor.id);
     const agilityInitiative=Number(this.actor.system?.agilidadenumero??0);
     context.combatInitiative=combatant?.initiative!=null ? combatant.initiative : `${agilityInitiative>=0?'+':''}${agilityInitiative}`;
-    const dodgeModifiers=defenseModifiers(this.actor,'esquiva'),blockModifiers=defenseModifiers(this.actor,'bloqueio');
-    context.esquivaFinal+=dodgeModifiers.delta;
-    context.bloqueioFinal+=blockModifiers.delta;
+    const dodgeModifiers=defenseRollProfile(this.actor,'esquiva'),blockModifiers=defenseRollProfile(this.actor,'bloqueio');
+    context.esquivaFinal=dodgeModifiers.total;
+    context.bloqueioFinal=blockModifiers.total;
     context.esquivaSources=dodgeModifiers.sources.join(', ');
     context.bloqueioSources=blockModifiers.sources.join(', ');
     context.combatLegacy = combatUiContext(this.actor);
@@ -129,11 +127,11 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
       ["itemsDesvantagens", "vantagem", "desvantagem"]
     ]) context[key] = typed(type, category);
     const combatFavIds=Array.isArray(this.actor.getFlag('multiverso-rpg','combatFavoritesV1')) ? this.actor.getFlag('multiverso-rpg','combatFavoritesV1') : [];
-    const favoriteSkillItems=[...new Set(combatFavIds)].map(id=>items.find(item=>item.id===id&&['skill','tecnica'].includes(item.type)&&item.getFlag?.('multiverso-rpg','manualEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemCastCloneV1')!==true && item.getFlag?.('multiverso-rpg','traitEffectSourceV1')!==true)).filter(Boolean);
+    const favoriteSkillItems=[...new Set(combatFavIds)].map(id=>items.find(item=>item.id===id&&(['skill','tecnica'].includes(item.type)||isNaturalAttack(item))&&item.getFlag?.('multiverso-rpg','manualEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemCastCloneV1')!==true && item.getFlag?.('multiverso-rpg','traitEffectSourceV1')!==true)).filter(Boolean);
     const favoriteEquipment=items.filter(item=>item.type==='equipamento'&&item.getFlag('multiverso-rpg','inventoryFavoriteV1')===true);
     context.combatFavorites=[...favoriteSkillItems,...favoriteEquipment].map(item=>({
       id:item.id,name:item.name,img:item.img||'icons/svg/item-bag.svg',
-      typeLabel:item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Item',
+      typeLabel:isNaturalAttack(item)?'Ataque natural':item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Item',
       canConjure:item.type==='equipamento'&&itemMotorConfig(item).castSources.some(Boolean),
       canUse:item.type!=='equipamento'||itemMotorConfig(item).enableAttack||itemMotorConfig(item).enableRecovery||itemMotorConfig(item).kind==='utilitario'||!itemMotorConfig(item).castSources.some(Boolean),
       activity:item.type==='equipamento'?`Qtd. ${Math.max(0,Number(item.system?.quantidade??1))}`:
@@ -172,6 +170,7 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     const root = this.element.querySelector(".mv-native");
     if (!root||root===this._mvBoundBody) return;
     this._mvBoundBody=root;
+    bindSheetLockTooltip(root);
     root.addEventListener('pointerdown',()=>rememberLastActor(this.actor),{capture:true});
     for(const event of ['click','change'])root.addEventListener(event,e=>guardSheetEditing(e,this),{capture:true});
     const lock=root.querySelector('[data-mv-structure-lock]');
@@ -259,15 +258,15 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     root.querySelector('[data-mv-combat-open-effects]')?.addEventListener('click',()=>selectTab('efeitos'));
     root.querySelector('[data-mv-combat-manage-favorites]')?.addEventListener('click',async()=>{
       if(!this.actor.isOwner&&!game.user?.isGM)return ui.notifications.warn('Sem permissão para alterar favoritos.');
-      const all=[...(this.actor.items??[])].filter(item=>['skill','tecnica'].includes(item.type)&&item.getFlag?.('multiverso-rpg','manualEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemCastCloneV1')!==true && item.getFlag?.('multiverso-rpg','traitEffectSourceV1')!==true);
+      const all=[...(this.actor.items??[])].filter(item=>(['skill','tecnica'].includes(item.type)||isNaturalAttack(item))&&item.getFlag?.('multiverso-rpg','manualEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemEffectSourceV1')!==true && item.getFlag?.('multiverso-rpg','itemCastCloneV1')!==true && item.getFlag?.('multiverso-rpg','traitEffectSourceV1')!==true);
       if(!all.length)return ui.notifications.info('Adicione uma Skill ou Técnica na aba Habilidades primeiro.');
       const saved=new Set(this.actor.getFlag('multiverso-rpg','combatFavoritesV1')??[]);
       const esc=value=>foundry.utils.escapeHTML(String(value??''));
-      const entries=all.map(item=>`<label class="mv-fav-select-line"><input type="checkbox" data-mv-favorite-id="${esc(item.id)}" ${saved.has(item.id)?'checked':''}/><img src="${esc(item.img||'icons/svg/item-bag.svg')}" alt=""/><span>${esc(item.name)} <small>${item.type==='skill'?'Skill':'Técnica'}</small></span></label>`).join('');
+      const entries=all.map(item=>`<label class="mv-fav-select-line"><input type="checkbox" data-mv-favorite-id="${esc(item.id)}" ${saved.has(item.id)?'checked':''}/><img src="${esc(item.img||'icons/svg/item-bag.svg')}" alt=""/><span>${esc(item.name)} <small>${isNaturalAttack(item)?'Ataque natural':item.type==='skill'?'Skill':'Técnica'}</small></span></label>`).join('');
       try{
         const result=await foundry.applications.api.DialogV2.wait({
           window:{title:'Gerenciar ações favoritas',resizable:true},
-          content:`<div class="mv-combat-fav-picker"><p>Escolha Skills e Técnicas. Itens favoritos são marcados diretamente no Inventário e aparecem aqui automaticamente.</p>${entries}</div>`,
+          content:`<div class="mv-combat-fav-picker"><p>Escolha Skills, Técnicas ou ataques naturais. Itens favoritos são marcados diretamente no Inventário e aparecem aqui automaticamente.</p>${entries}</div>`,
           buttons:[{action:'cancel',label:'Cancelar',callback:()=>null},{action:'save',label:'Salvar favoritos',default:true,callback:(_event,button,dialog)=>
             Array.from((dialog?.element??button?.form)?.querySelectorAll('[data-mv-favorite-id]:checked')??[]).map(el=>el.dataset.mvFavoriteId)}],rejectClose:false
         });
@@ -291,12 +290,13 @@ export class MultiversoPersonagemSheet extends HandlebarsApplicationMixin(ActorS
     }));
     root.querySelectorAll('[data-mv-combat-use-favorite]').forEach(button=>button.addEventListener('click',async()=>{
       const item=this.actor.items.get(button.dataset.mvCombatUseFavorite);
-      if(!item||!['skill','tecnica','equipamento'].includes(item.type))return ui.notifications.warn('Favorito não encontrado.');
+      if(!item||(!['skill','tecnica','equipamento'].includes(item.type)&&!isNaturalAttack(item)))return ui.notifications.warn('Favorito não encontrado.');
       if(!this.actor.isOwner&&!game.user?.isGM)return ui.notifications.warn('Sem permissão para utilizar esse favorito.');
       if(button.disabled)return;
       button.disabled=true;
       try{
-        if(item.type==='equipamento')await useInventoryItem(this.actor,item);
+        if(isNaturalAttack(item))await useNaturalAttack(item);
+        else if(item.type==='equipamento')await useInventoryItem(this.actor,item);
         else await executeNativeEffectTest(item);
       }
       catch(error){console.error('Multiverso | Favorito em combate',error);ui.notifications.error(error?.message??'Falha ao usar favorito.');}

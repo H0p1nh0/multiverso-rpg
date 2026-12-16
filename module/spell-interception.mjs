@@ -28,13 +28,25 @@ export function spellCombatScene(combat,caster,sceneHint){
 }
 export const spellReactionOf=item=>item?.getFlag?.(scope,'spellReactionV1');
 
+export function activationClassification(item){
+    const legacy=item.getFlag?.(scope,'spellProfileV1');
+    const explicit=item.getFlag?.(scope,'activationClassificationV1')??{};
+    const friendly=legacy==='friendly'||Object.entries(item.system?.props??{}).some(([key,value])=>
+        /^mvAreaTargetMode\d*$/.test(key)&&value==='friendly');
+    return {
+        nature:['','physical','nonphysical','magic'].includes(explicit.nature)?explicit.nature:
+            legacy==='friendly'||legacy==='spell'?'magic':'',
+        interaction:['neutral','friendly','hostile'].includes(explicit.interaction)?explicit.interaction:friendly?'friendly':'neutral',
+        legacyMundane:legacy==='mundane'
+    };
+}
+
 export function castIsHostileMagic(item,activationId){
     if(!['skill','tecnica'].includes(item?.type))return false;
-    const props=item.system?.props??{};
-    const mode=item.getFlag?.(scope,'spellProfileV1');
-    if(mode==='friendly'||mode==='mundane'||Object.entries(props).some(([key,value])=>
-        /^mvAreaTargetMode\d*$/.test(key)&&value==='friendly'))return false;
-    if(mode==='spell')return true;
+    const {nature,interaction,legacyMundane}=activationClassification(item);
+    if(interaction==='friendly'||nature==='physical'||nature==='nonphysical')return false;
+    if(nature==='magic')return true;
+    if(legacyMundane)return false;
     const original=item.parent?.items?.get(item.getFlag?.(scope,'originItemId'));
     if(item.getFlag?.(scope,'itemCastCloneV1')&&original?.getFlag(scope,'itemMotorV1')?.magical===true)return true;
     const rows=item.getFlag?.(scope,'universalAbility')?.activations??[];

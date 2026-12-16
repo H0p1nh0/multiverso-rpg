@@ -56,7 +56,7 @@ async function weaponTransition(message,changes,userId){
         !message.author||!actor.testUserPermission(message.author,'OWNER')&&!message.author.isGM)return;
     const base={attack:itemData.profile,originId:item.id,attackerUuid:actor.uuid};
     const id=`equipamento:${item.id}:${message.id}`;
-    if(attackEvent){
+    if(attackEvent&&!attack.profile?.counterattack){
         const targetUuid=attack.targetUuid;
         const context={...base,id,targetUuid};
         enqueueVerified(actor,{...context,type:'ataque'});

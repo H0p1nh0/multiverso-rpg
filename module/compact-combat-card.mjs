@@ -11,7 +11,13 @@ export function combatMetric(label,value,detail,attrs=''){
         <h4 class="dice-total mv-metric-total">${esc(value??'—')}</h4></div></div></section>`;
 }
 export function rollDetails(total,roll,formula=roll?.formula){
-    return {formula,rolls:(Array.isArray(roll)?roll:[roll]).map(serializeCombatRoll).filter(Boolean)};
+    const documents=Array.isArray(roll)?roll:[roll];
+    const data=documents[0]?.data;
+    const display=typeof formula==='string'&&data?formula.replace(/@([a-z][a-z0-9_.]*)/gi,(reference,key)=>{
+        const value=key.split('.').reduce((parent,field)=>parent?.[field],data);
+        return typeof value==='number'&&Number.isFinite(value)?String(value):reference;
+    }):formula;
+    return {formula:display,rolls:documents.map(serializeCombatRoll).filter(Boolean)};
 }
 export function combatRolls(rolls){
     if(!rolls.length)return '';

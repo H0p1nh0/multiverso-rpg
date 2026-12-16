@@ -1,3 +1,4 @@
+import {manualActivationChoices,resolveManualActivation} from './universal-effects.mjs';
 import {abilityAction,naturalFailedBlockReduction} from './configurable-combat.mjs';
 const effectiveActionLabel=action=>({acao:'Ação Padrão',movimento:'Ação de Movimento',reacao:'Reação'}[action]??action);
 import {announceInterruptedSpell,committedSpellPatch,interceptSpell} from './spell-interception.mjs';
@@ -263,8 +264,9 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
         locked.push(actor.uuid);
         const dialog = foundry.applications.api.DialogV2;
         const escape = foundry.utils.escapeHTML;
-        const available = plan.activations.filter(activation=>event ? universalTriggerMatches(activation,event) && activation.id===event.activationId
-            : activation.action!=='passiva' && !activation.attackReaction && (!requestedActivation||requestedActivation===activation.id) && (!activation.trigger || activation.trigger==='manual'));
+        const available = event?plan.activations.filter(activation=>universalTriggerMatches(activation,event)&&activation.id===event.activationId):
+            manualActivationChoices(plan.activations).filter(choice=>!requestedActivation||choice.id===requestedActivation||
+                choice.activations.some(activation=>activation.id===requestedActivation));
         if (!available.length) {
             if (event) return false;
             throw Error('Esta habilidade possui apenas ativações automáticas ou passivas.');
@@ -281,7 +283,8 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
                 {action: 'cancel', label: 'Cancelar', callback: () => null}],
             rejectClose: false
         });
-        const selectedActivation = plan.activations.find(entry => entry.id === activationId);
+        const choice=available.find(entry=>entry.id===activationId);
+        const selectedActivation = event?choice:resolveManualActivation(choice,key=>readUniversalStat(actor,key));
         if (!selectedActivation) return false;
         const preflight=universalRuntimeIssues(item,{...selectedActivation,costs:[],steps:[],area:null,bond:undefined,sharedUse:undefined},{partySupport});
         if(preflight.length)throw Error(preflight.join(' '));
@@ -301,9 +304,9 @@ export async function runUniversalAbility(item, {skipAction = false, onlySlots =
             if(!effective.available)throw Error('A reação convertida só pode ser usada no próprio turno.');
             if(effective.action!==shownAction)throw Error('A categoria de ação mudou. Confirme a habilidade novamente.');
         }
-        cast={item:item.name,img:item.img,description:item.system?.descricao,source:actor.name,label:activation.label+(activation.originalAction&&activation.originalAction!==activation.action?' · '+effectiveActionLabel(activation.action):''),category:item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Habilidade',resistances:[]};
+        cast={item:item.name,img:item.img,description:activation.narrative?(item.system?.props?.[item.type==='tecnica'?'descricaotecnica':'descricaoskill']||item.system?.descricao):item.system?.descricao,source:actor.name,label:activation.label+(activation.originalAction&&activation.originalAction!==activation.action?' · '+effectiveActionLabel(activation.action):''),category:item.type==='skill'?'Skill':item.type==='tecnica'?'Técnica':'Habilidade',resistances:[]};
         if(confirmation)activation.costs=confirmation.costs.map(({resource,amount})=>({resource,value:amount}));
-        if (!activation.steps.length&&!activation.bond) throw Error('Nenhum efeito está habilitado com as opções escolhidas.');
+        if (!activation.steps.length&&!activation.bond&&!activation.narrative) throw Error('Nenhum efeito está habilitado com as opções escolhidas.');
         let issues,markedTargets;
         const startingTick = combatTick();
         if(confirmation&&!partySupport){

@@ -8,7 +8,8 @@ import {damageTypes,exactDamageType} from './damage-profile.mjs';
 // Operações: recuperação, ataque/dano confirmado, conjuração e vínculos de equipamento.
 import {applyItemAttackDamage} from './chat-roll-apply.mjs';
 import {startBleedingAction} from './bleeding-condition.mjs';
-import {beginAbilityAction,combatTick,finishAbilityAction} from './action-economy.mjs';
+import {reactionStatus,refundReaction,spendReaction} from './reaction-combat.mjs';
+import {beginAbilityAction,combatTick,finishAbilityAction,isActionBlocked} from './action-economy.mjs';
 import {executeNativeEffectTest} from './native-effects.mjs';
 import {activateItemEffects,hasActivatedItemEffects} from './item-effect-links.mjs';
 import {SKILLS} from './pericia-fields.mjs';
@@ -26,6 +27,28 @@ export const ITEM_RESOURCES=[['pv','Vida'],['pm','Mana'],['sta','Stamina'],['san
 export const ITEM_DAMAGE_TYPES=Object.entries(damageTypes);
 export const ITEM_KINDS=[['nenhum','Item comum'],['ataque','Arma / ataque'],['recuperacao','Consumível / recuperação'],['conjurar','Item que conjura habilidade'],['utilitario','Uso utilitário']];
 const busy=new Set();
+export function isNaturalAttack(item){
+ const traitId=item?.getFlag?.(NS,'naturalAttackTrait');
+ const trait=traitId?item.parent?.items?.get(traitId):null;
+ return item?.type==='habilidadeEspecie'&&trait?.type==='habilidadeEspecie'&&
+    Array.isArray(trait.getFlag(NS,'naturalAttackIds'))&&trait.getFlag(NS,'naturalAttackIds').includes(item.id);
+}
+export function naturalAttacksOf(item){
+ const ids=item?.getFlag?.(NS,'naturalAttackIds');
+ if(!Array.isArray(ids))return [];
+ return ids.map(id=>item.parent?.items?.get(id)).filter(isNaturalAttack);
+}
+export async function useNaturalAttack(item,{counterattack=false}={}){
+ if(!isNaturalAttack(item))throw Error('Ataque natural indisponível.');
+ const cfg=itemMotorConfig(item);
+ checkUse(item,cfg);
+ validateItemMotor(cfg);
+ if(counterattack){
+  if(!game.user?.isGM||!game.combat?.started)throw Error('O mestre confirma o contra-ataque no combate ativo.');
+  if(!reactionStatus(item.parent).ok||isActionBlocked(item.parent,'reacao'))throw Error('Reação indisponível.');
+ }
+ return useAttack(item,cfg,{counterattack});
+}
 export function itemMotorConfig(item){
  const raw=item?.getFlag?.(NS,'itemMotorV1')??{};
  return {
@@ -252,8 +275,9 @@ export function registerItemMotor(){
 }
 function checkUse(item,cfg){
  const actor=item?.parent;
- if(item?.type!=='equipamento'||actor?.documentName!=='Actor')throw Error('O item precisa estar na ficha de um personagem.');
+ if((item?.type!=='equipamento'&&!isNaturalAttack(item))||actor?.documentName!=='Actor')throw Error('O item precisa estar na ficha de um personagem.');
  if(!own(actor))throw Error('Você não tem permissão para usar esse item.');
+ if(isNaturalAttack(item))return;
  if(number(item.system?.quantidade)<1)throw Error('Não há unidades deste item.');
  if(!grantActive(item,cfg))throw Error(cfg.syncRequired&&!cfg.synced?'Este item precisa estar sincronizado.':'Este item precisa estar equipado.');
  if(cfg.chargesEnabled&&cfg.chargesCurrent<cfg.chargeCost)throw Error('Cargas insuficientes para usar este item.');
@@ -518,14 +542,36 @@ function attackProfile(cfg){
  const delivery=exactDamageType(type)==='psiquico'?'mental':cfg.attackDelivery==='projectile'&&cfg.attackMode!=='ranged'?'':cfg.attackDelivery;
  return {mode:cfg.attackMode||null,origin:cfg.magical?'magico':'fisico',...(delivery?{delivery}:{})};
 }
+export function weaponTargetChoices(source,user,tokens,actors){
+ const visible=new Map();
+ const onScene=new Set();
+ for(const token of tokens){
+  const actor=token.actor;
+  if(!actor||actor.uuid===source.uuid)continue;
+  onScene.add(actor.id);
+  const onCanvas=user.isGM||(!token.document?.hidden&&token.isVisible===true);
+  if(!onCanvas)continue;
+  const entry={uuid:actor.uuid,name:token.name??token.document?.name??actor.name,selected:user.targets?.has?.(token)===true};
+  if(!visible.has(entry.uuid)||entry.selected)visible.set(entry.uuid,entry);
+ }
+ for(const actor of actors){
+  if(actor.uuid===source.uuid||visible.has(actor.uuid)||(!user.isGM&&onScene.has(actor.id)))continue;
+  if(user.isGM||actor.visible)visible.set(actor.uuid,{uuid:actor.uuid,name:actor.name,selected:false});
+ }
+ return [...visible.values()].sort((a,b)=>Number(b.selected)-Number(a.selected)||a.name.localeCompare(b.name,'pt-BR'));
+}
+function currentWeaponTargets(actor){
+ return weaponTargetChoices(actor,game.user,globalThis.canvas?.tokens?.placeables??[],game.actors??[]);
+}
 async function confirmAttackContext(item,attack){
  const profile={...attackProfile(itemMotorConfig(item)),...attack.profile};
  profile.mode||=itemMotorConfig(item).attackMode||null;
- if(attack.targetUuid&&profile.mode)return {...attack,profile};
- const source=item.parent;
- const selected=[...(game.user.targets??[])].map(token=>token.actor).filter(actor=>actor&&actor.uuid!==source.uuid);
- const candidates=[...new Map([...selected,...game.actors.filter(actor=>actor.visible&&actor.uuid!==source.uuid)]
-  .map(actor=>[actor.uuid,actor])).values()];
+ if(attack.targetUuid&&profile.mode){
+  if(game.user.isGM||currentWeaponTargets(item.parent).some(entry=>entry.uuid===attack.targetUuid))return {...attack,profile};
+  throw Error('O alvo marcado não está mais disponível.');
+ }
+ const candidates=currentWeaponTargets(item.parent);
+ const selected=candidates.filter(entry=>entry.selected);
  const targets=attack.targetUuid?'':`<label>Alvo <select name="target"><option value="">Sem alvo vinculado</option>${candidates.map(actor=>
   `<option value="${escape(actor.uuid)}" ${selected.length===1&&selected[0]===actor?'selected':''}>${escape(actor.name)}</option>`).join('')}</select></label>`;
  const modes=profile.mode?'':`<label>Tipo de ataque <select name="mode"><option value="">Não especificado</option>${Object.entries(attackModes)
@@ -546,7 +592,7 @@ export function nativeCombatCard(item,state,attack,damage=null,detailed=null){
  const defense=state.defense;
  const outcome=damage?.redirected?'Projétil redirecionado':state.status==='miss'?(defense?.cancelled||defense?.succeeded?'Defendido':'Erro'):
   (damage?.critical||state.critical)?'Crítico':defense?.partial?'Defesa parcial':damage||defense&&defense.choice!=='manual'?'Acerto':'Ataque pendente';
- const metric=combatMetric('Ataque',state.attackTotal,rollDetails(state.attackTotal,attack,state.attackFormula));
+ const metric=combatMetric('Ataque',state.attackTotal,rollDetails(state.attackTotal,attack,attack?.formula??state.attackFormula));
  const damageMetric=damage?combatMetric('Dano',damage.total,rollDetails(damage.total,detailed,damage.formulaLabel??detailed?.formula),
     'data-mv-native-damage-result title="Aplicar dano com o botão direito"') : '';
  return combatCard({name:item.name,source:item.parent.name,img:item.img,target:state.targetName,status:outcome,
@@ -555,7 +601,7 @@ export function nativeCombatCard(item,state,attack,damage=null,detailed=null){
 async function publishNativeWeaponRoll(item,attack,attackFormula,cfg,current,message=null,id=null){
  const actor=item.parent;
  const natural=attack.dice?.find(d=>Number(d.faces)===20)?.results?.find(r=>r.active!==false)?.result;
- const profile=attackProfile(cfg);
+ const profile={...attackProfile(cfg),...(current.counterattack?{counterattack:true}:{})};
  const tick=combatTick();
  const attackState={status:'pending',itemUuid:item.uuid,targetUuid:current.targetUuid||'',targetName:current.targetName||'',
   attackFormula,attackTotal:Number(attack.total),natural:Number.isInteger(natural)?natural:null,
@@ -582,7 +628,7 @@ export function assertBondWeapon(plan,spec){
 export async function prepareBondWeapon(actor,target,spec){
  const choices=Array.from(actor.items??[]).filter(item=>{
     const cfg=itemMotorConfig(item);
-    return item.type==='equipamento'&&cfg.enableAttack&&cfg.attackReach&&(!spec.weaponMode||cfg.attackMode===spec.weaponMode)&&
+    return (item.type==='equipamento'||isNaturalAttack(item))&&cfg.enableAttack&&cfg.attackReach&&(!spec.weaponMode||cfg.attackMode===spec.weaponMode)&&
         grantActive(item,cfg)&&(!cfg.chargesEnabled||cfg.chargesCurrent>=cfg.chargeCost)&&creatureDistance(actor,target)<=cfg.attackReach+.001;
  });
  if(!choices.length)throw Error('Nenhuma arma disponível está ao alcance do alvo original.');
@@ -644,10 +690,19 @@ async function beginNativeItemAttack(message){
  const cfg=itemMotorConfig(item);
  checkUse(item,cfg);
  itemAttackLocks.add(id);
+ let counterAuthority,counterDebit,published=false;
  try{
+  if(state.counterattack){
+   counterAuthority=await acquireUniversalAuthority();
+   await verifyUniversalServerAuthority(counterAuthority);
+  }
   const current=message.getFlag(NS,'itemAttackPromptV2');
   if(current?.status!=='ready')return;
-  const reservation=beginAbilityAction(actor,cfg.action);
+  const counterattack=current.counterattack===true;
+  if(counterattack&&(!isNaturalAttack(item)||!game.user?.isGM||!message.author?.isGM||!game.combat?.started||
+      !reactionStatus(actor).ok||isActionBlocked(actor,'reacao')))throw Error('Contra-ataque indisponível.');
+  const tick=combatTick();
+  const reservation=counterattack?{ok:true,prepared:false}:beginAbilityAction(actor,cfg.action);
   if(!reservation.ok)throw Error(reservation.reason);
   let attack,rolled=false;
   let attackFormula=cfg.attackFormula;
@@ -658,6 +713,15 @@ async function beginNativeItemAttack(message){
     attackFormula=attackFormula.replace(/\b1?d20\b/i,'2d20kh1');
    attackFormula=withBondModifier(attackFormula,actor,target,cfg);
    attack=await rollFormula(attackFormula,actor);
+   if(counterattack&&(!target||creatureDistance(actor,target)>cfg.attackReach+.001))
+    throw Error('Marque o agressor original ao alcance do ataque natural.');
+   if(counterattack){
+    await verifyUniversalServerAuthority(counterAuthority);
+    if(combatTick()!==tick||!game.combat?.started||isActionBlocked(actor,'reacao'))
+     throw Error('A reação do contra-ataque não está mais disponível.');
+    counterDebit=await spendReaction(actor);
+    if(!counterDebit.ok)throw Error('A reação do contra-ataque não está mais disponível.');
+   }
    rolled=true;
   }
   finally{
@@ -665,10 +729,19 @@ async function beginNativeItemAttack(message){
    if(rolled&&!receipt.ok)console.error('Multiverso | Falha ao contabilizar ação de ataque',receipt);
   }
   await publishNativeWeaponRoll(item,attack,attackFormula,cfg,current,message);
+  published=true;
   // Unidades e cargas somente são consumidas quando o ataque é rolado.
   try{await consumeItem(item,cfg);}catch(error){console.error('Multiverso | Consumo após ataque',error);ui.notifications.error('Ataque rolado, mas não foi possível registrar o consumo. Confira o item antes de usar novamente.');}
   await runSpecialEffects(item,cfg,'uso');
- }finally{itemAttackLocks.delete(id);}
+ }finally{
+  try{
+   if(!published&&counterDebit?.consumed&&message.getFlag(NS,'itemAttackPromptV2')?.status==='ready')
+    await refundReaction(actor,counterDebit);
+  }finally{
+   itemAttackLocks.delete(id);
+   if(counterAuthority)await releaseUniversalAuthority(counterAuthority);
+  }
+ }
 }
 function damageExpression(cfg,actor,natural){
  const rule=parseItemCritical(cfg.critical);
@@ -688,6 +761,12 @@ function damageExpression(cfg,actor,natural){
  }
  return {formula,critical,rule,guaranteed};
 }
+export function weaponDamageFormulaLabel(cfg,info,defense,resolved){
+ const dice=normalizedFormula(cfg.damageFormula);
+ if(!/^\d+d\d+$/i.test(dice)||info.critical||defense?.partial||defense?.naturalReduction||
+    cfg.guaranteedEnabled&&Number(cfg.guaranteedBonus)!==0)return resolved;
+ return info.guaranteed?dice+' + '+info.guaranteed:dice;
+}
 export async function rollPendingWeaponDamage(messageId,item,current){
  const actor=item.parent;
  if(!current.attackConfig)throw Error('Configuração do ataque não encontrada.');
@@ -705,7 +784,7 @@ export async function rollPendingWeaponDamage(messageId,item,current){
    damageType:cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType,damageOrigin:cfg.damageOrigin,
    profile:current.profile,total,critical:info.critical,guaranteed:cfg.guaranteedEnabled?info.guaranteed:null,
    multiplier:info.critical&&info.rule.mode==='multiplier'?info.rule.multiplier:null,
-   formulaLabel:`${cfg.damageFormula}${cfg.guaranteedEnabled?' + Dano Garantido':''}`};
+   formulaLabel:weaponDamageFormulaLabel(cfg,info,current.defense,damage.formula)};
  return {damage,detail};
 }
 async function resolveNativeItemAttack(message,operation){
@@ -831,8 +910,9 @@ function addNativeItemActions(message,root){
   const visibleFormula=root.querySelector('[data-mv-native-damage-result] .dice-formula');
   if(visibleFormula && damage.formulaLabel){
     if(!visibleFormula.dataset.mvTechnicalFormula)visibleFormula.dataset.mvTechnicalFormula=visibleFormula.textContent;
-    visibleFormula.title='Fórmula interna: '+visibleFormula.dataset.mvTechnicalFormula;
-    visibleFormula.textContent=damage.formulaLabel;
+    const actual=message.rolls?.at(-1)?.formula;
+    visibleFormula.title=actual??visibleFormula.dataset.mvTechnicalFormula;
+    visibleFormula.textContent=damage.formulaLabel.includes('Dano Garantido')&&actual?actual:damage.formulaLabel;
   }
   if(root.querySelector('.mv-item-native-actions'))return;
   const panel=document.createElement('div');
@@ -853,13 +933,14 @@ function addNativeItemActions(message,root){
   },true);
  }
 }
-async function useAttack(item,cfg){
+async function useAttack(item,cfg,{counterattack=false}={}){
  // Declarar o ataque NÃO rola dados e NÃO gasta ação. Primeiro o jogador
  // recebe o botão Rolar Ataque. Depois vêm dois cards de rolagem nativos.
  const actor=item.parent;
- const targets=[...(game.user?.targets??[])];
- const selected=targets.length===1?targets[0]?.actor:null;
- const state={status:'ready',itemUuid:item.uuid,targetUuid:selected?.uuid||'',targetName:selected?.name||''};
+ const targets=currentWeaponTargets(actor).filter(entry=>entry.selected);
+ const selected=targets.length===1?targets[0]:null;
+ if(counterattack&&!selected)throw Error('Marque o agressor original para contra-atacar.');
+ const state={status:'ready',itemUuid:item.uuid,targetUuid:selected?.uuid||'',targetName:selected?.name||'',...(counterattack?{counterattack:true}:{})};
  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:attackIntroHtml(item),flags:{[NS]:{itemAttackPromptV2:state}}});
  return true;
 }

@@ -51,9 +51,50 @@ const structuralButtons=[
 ].join(',');
 const sheetFields='[name="name"],[name^="system."],[data-mv-visao-edit]';
 
+const lockedControls='[data-mv-disabled-by-lock],[data-mv-field-locked]';
+
+export function bindSheetLockTooltip(root){
+    let active, timer, tooltip;
+    const clear=()=>{
+        clearTimeout(timer);
+        tooltip?.remove();
+        tooltip=null;
+        active=null;
+        delete root.dataset.mvLockHover;
+    };
+    root.addEventListener('pointermove',event=>{
+        if(event.pointerType==='touch'||!root.hasAttribute('data-mv-lock-tooltips'))return;
+        const {clientX:x,clientY:y}=event;
+        const blocked=event.target.closest(lockedControls)??Array.from(root.querySelectorAll(lockedControls)).find(control=>{
+            if(!control.getClientRects().length||!(control.parentElement===event.target||control.parentElement?.contains(event.target)))return false;
+            const rect=control.getBoundingClientRect();
+            return x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom;
+        });
+        if(blocked===active)return;
+        clear();
+        if(!blocked)return;
+        active=blocked;
+        root.dataset.mvLockHover='';
+        timer=setTimeout(()=>{
+            if(!active?.isConnected||!active.matches(lockedControls)){clear();return;}
+            tooltip=document.createElement('div');
+            tooltip.className='mv-sheet-lock-tooltip';
+            tooltip.setAttribute('role','tooltip');
+            tooltip.innerHTML='<i class="fa-solid fa-lock" aria-hidden="true"></i> Desbloqueie a ficha para editar.';
+            document.body.append(tooltip);
+            const rect=active.getBoundingClientRect();
+            tooltip.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-tooltip.offsetWidth-8))+'px';
+            tooltip.style.top=(rect.bottom+tooltip.offsetHeight+10<window.innerHeight?rect.bottom+6:rect.top-tooltip.offsetHeight-6)+'px';
+        },1000);
+    });
+    root.addEventListener('pointerleave',clear);
+    root.addEventListener('mv-structure-mode',clear);
+}
+
 export function applySheetEditingState(sheet,root){
     if(sheet.canEditStructure===undefined)return;
     const locked=!sheet.canEditStructure;
+    if(root.matches('.mv-native'))root.toggleAttribute('data-mv-lock-tooltips',Boolean(sheet.actor.isOwner));
     for(const button of root.querySelectorAll(structuralButtons)){
         const control=button.closest('button');
         if(locked&&control&&!control.disabled){

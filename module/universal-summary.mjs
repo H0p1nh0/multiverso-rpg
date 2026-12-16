@@ -11,15 +11,20 @@ const duration=d=>d.kind==='scene'?'Até o fim da cena':d.kind==='sustained'?'Su
 export function universalActivationSummary(item){
     const definition=universalAbilityOf(item);
     if(!definition)return null;
-    try{return compileUniversalAbility(definition).activations.map(activation=>{
+    try{
+      const seen=new Set();
+      return compileUniversalAbility(definition).activations.map(activation=>{
         const costs=entries=>entries.map(({resource,value})=>value+' '+(fluxById(item.parent,resource)?.label??universalResources[resource])).join(' + ')||'Sem custo';
         const durations=new Set(activation.steps.flatMap(step=>step.condition?[duration(step.condition.duration)]:step.periodic?[duration(step.periodic)]:step.summon?[duration({...step.summon,amount:step.summon.rounds})]:[]));
         if(activation.area?.persistence)durations.add(duration(activation.area.persistence));
-        return {id:activation.id,name:activation.label,manual:activation.action!=='passiva'&&(!activation.trigger||activation.trigger==='manual'),
+        const group=activation.autoGroup;
+        const show=!group||!seen.has(group);
+        if(group)seen.add(group);
+        return {id:group?'group:'+group:activation.id,name:activation.label,manual:show&&!activation.attackReaction&&activation.action!=='passiva'&&(!activation.trigger||activation.trigger==='manual'),
             fields:[['Ação',universalActions[abilityAction(item,activation.action).action]],['Custo',costs(activation.costs)],
                 ['Reforços',activation.options.map(option=>option.label+' ('+costs(option.costs)+')').join(' · ')],
                 ['Alcance',activation.range?activation.range+' m':activation.area?activation.area.size+' m de área':'Conforme o efeito'],
-                ['Duração',activation.action==='passiva'?'Passiva':[...durations].join(' · ')||'Instantânea'],
+                ['Duração',activation.action==='passiva'?'Passiva':activation.durationText||[...durations].join(' · ')||'Instantânea'],
                 ['Usos',activation.usage?.limit??'Sem limite'],['Recarga',activation.usage?universalRecharges[activation.usage.recharge]:'Sem recarga']],
             effects:activation.steps.map(step=>describeUniversalStep(step,activation))};
     });}catch(error){return [{name:'Cadastro de efeitos com erro',fields:[],effects:[error.message]}];}

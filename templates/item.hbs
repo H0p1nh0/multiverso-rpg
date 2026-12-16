@@ -7,8 +7,13 @@
     {{/if}}
     {{#if showSpellProfile}}
       <label>Natureza da ativação
-        <select data-mv-spell-profile {{#unless editable}}disabled{{/unless}}>
-          {{selectOptions spellProfiles selected=spellProfile}}
+        <select data-mv-activation-classification="nature" {{#unless editable}}disabled{{/unless}}>
+          {{selectOptions activationNatures selected=activationClassification.nature}}
+        </select>
+      </label>
+      <label>Classificação da interação
+        <select data-mv-activation-classification="interaction" {{#unless editable}}disabled{{/unless}}>
+          {{selectOptions activationInteractions selected=activationClassification.interaction}}
         </select>
       </label>
     {{/if}}

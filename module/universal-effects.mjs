@@ -149,11 +149,18 @@ export function compileUniversalAbility(data) {
     const activations = new Set();
     const advanced = [];
     const plans = data.activations.map(activation => {
-        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction','ownEffect'], 'Ativação');
+        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction','ownEffect','narrative','durationText','autoGroup'], 'Ativação');
         requireId(activation.id, 'Ativação', activations);
         requireText(activation.label, 'Ativação');
         if (!Object.hasOwn(universalActions, activation.action)) throw Error('Tipo de ação indisponível no cadastro experimental.');
         validateAttackReaction(activation);
+        if(activation.narrative!==undefined&&(activation.narrative!==true||activation.bond||activation.attackReaction||
+            !activation.steps?.length&&(activation.action==='passiva'||activation.trigger&&activation.trigger!=='manual')))
+            throw Error('Uso narrativo exige uma ativação manual.');
+        if(activation.durationText!==undefined&&activation.durationText!=='')requireText(activation.durationText,'Duração declarada');
+        if(activation.autoGroup!==undefined&&(typeof activation.autoGroup!=='string'||!identifier.test(activation.autoGroup)||
+            !activation.requirements?.length||activation.attackReaction||activation.action==='passiva'||activation.trigger&&activation.trigger!=='manual'))
+            throw Error('Uma modalidade automática exige um grupo e pré-requisitos de uso manual.');
         if(activation.ownEffect!==undefined){
             fields(activation.ownEffect,['step','present'],[],'Condição da própria habilidade');
             if(!identifier.test(activation.ownEffect.step)||typeof activation.ownEffect.present!=='boolean')throw Error('Informe a etapa e se seu efeito deve estar ativo.');
@@ -180,7 +187,7 @@ export function compileUniversalAbility(data) {
         if(requirements.length) advanced.push(`${activation.label}: pré-requisitos`);
         validateBondActivation(activation);
         if(activation.route){validateRouteConfig(activation.route);if(activation.action==='passiva'||activation.trigger&&activation.trigger!=='manual')throw Error('O percurso exige uma ativação manual.');}
-        if (!Array.isArray(activation.steps) || !activation.steps.length&&!activation.bond&&!activation.attackReaction) throw Error('Adicione pelo menos um efeito à ativação.');
+        if (!Array.isArray(activation.steps) || !activation.steps.length&&!activation.bond&&!activation.attackReaction&&!activation.narrative) throw Error('Adicione pelo menos um efeito à ativação.');
         validateCosts(Object.hasOwn(activation, 'costs') ? activation.costs : []);
         const optionIds = new Set();
         const options = Object.hasOwn(activation, 'options') ? activation.options : [];
@@ -644,6 +651,25 @@ export function universalTriggerMatches(activation,event){
     }
     return !activation.effectName||activation.effectName.trim().toLowerCase()===event.effectName?.trim().toLowerCase();
 }
+export function manualActivationChoices(activations){
+    const options=new Map();
+    for(const activation of activations){
+        if(activation.action==='passiva'||activation.attackReaction||activation.trigger&&activation.trigger!=='manual')continue;
+        const id=activation.autoGroup?'group:'+activation.autoGroup:activation.id;
+        if(!options.has(id))options.set(id,{id,label:activation.label,activations:[]});
+        options.get(id).activations.push(activation);
+    }
+    return [...options.values()];
+}
+
+export function resolveManualActivation(choice,read){
+    if(!choice)return null;
+    if(!choice.id.startsWith('group:'))return choice.activations[0];
+    const eligible=choice.activations.filter(activation=>!universalRequirementIssues(activation,read).length);
+    if(eligible.length!==1)throw Error(eligible.length?'Há mais de uma modalidade elegível. Revise os pré-requisitos.':'Nenhuma modalidade pode ser usada com os Fluxos atuais.');
+    return eligible[0];
+}
+
 export function selectUniversalOptions(activation, selected) {
     const options = activation.options.filter(option => selected.has(option.id));
     const enabled = new Set();

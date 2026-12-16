@@ -149,17 +149,19 @@ export function renderUniversalEffectList(data,index,editable) {
             </div></li>`;
     }).join('');
     return `<section class="mv-universal-use"><div class="mv-universal-list-head">
-        <div><h3>Configurações de uso</h3><p>${active?escape(settings):'Cadastre o primeiro efeito para configurar o uso.'}</p></div>
-        <div class="mv-universal-toolbar">${active?`<button type="button" data-command="settings" title="Ajustar ação, custos e recarga">Configurar</button>
+        <div><h3>Configurações de uso</h3><p>${active?escape(settings):'Configure ação, custos, duração e recarga da habilidade.'}</p></div>
+        <div class="mv-universal-toolbar"><button type="button" data-command="settings" ${active?'':disabled} title="Ajustar ação, custos e recarga">Configurar</button>
+        ${active?`
         <button type="button" data-command="activation" ${disabled} title="Cadastrar outra forma de usar a habilidade">Nova ativação</button>`:''}
-        <button type="button" data-command="new-reaction" ${disabled}>Nova reação a ataque</button></div>
+        </div>
         </div>${data?.activations.length>1?`<label>Ativação<select data-activation>${data.activations.map((entry,i)=>`<option value="${i}" ${i===index?'selected':''}>${escape(entry.label)}</option>`).join('')}</select></label>`:''}
         </section>
         ${active?.attackReaction?`<div class="mv-universal-list-head mv-universal-effects-heading mv-original-effect-toolbar"><div>
         <h3>Reação a ataque</h3><p>${escape(active.attackReaction.summary||active.attackReaction.test+' contra o ataque pendente')}</p></div>
-        <button type="button" data-command="remove-reaction" ${disabled}>Excluir reação</button></div>`:`<div class="mv-universal-list-head mv-universal-effects-heading mv-original-effect-toolbar"><h3>Efeitos cadastrados: ${active?.steps.length??0}</h3>
+        <div class="mv-universal-toolbar"><button type="button" data-command="add" ${disabled}>Cadastrar novo efeito</button>
+        <button type="button" data-command="remove-reaction" ${disabled}>Excluir reação</button></div></div>`:`<div class="mv-universal-list-head mv-universal-effects-heading mv-original-effect-toolbar"><h3>Efeitos cadastrados: ${active?.steps.length??0}</h3>
         <button type="button" data-command="add" title="Abrir a janela de cadastro de efeito" ${disabled}><i class="fa-solid fa-plus" aria-hidden="true"></i> Cadastrar novo efeito</button></div>
-        ${rows?`<ul class="mv-universal-effect-list">${rows}</ul>`:'<p class="mv-original-empty">Nenhum efeito cadastrado.</p>'}`}
+        ${rows?`<ul class="mv-universal-effect-list">${rows}</ul>`:'<p class="mv-original-empty">Nenhum efeito automatizado cadastrado. A habilidade pode ser utilizada normalmente.</p>'}`}
         <footer class="mv-universal-list-footer"><details class="mv-universal-list-tools"><summary>Ferramentas</summary><div class="mv-universal-toolbar">
             <button type="button" data-command="json" title="Importar, exportar ou editar o cadastro técnico">Importar ou exportar JSON</button>
             ${active?.usage?.recharge==='manual'&&globalThis.game?.user?.isGM?`<button type="button" data-command="reset-usage" ${disabled}>Recarga manual</button>`:''}
@@ -172,7 +174,7 @@ export function changeUniversalEffect(data,index,stepIndex,command){
     const steps=next.activations[index].steps;
     if(command==='remove'){
         steps.splice(stepIndex,1);
-        if(!steps.length&&!next.activations[index]?.bond)next.activations.splice(index,1);
+        if(!steps.length&&!next.activations[index]?.bond&&!next.activations[index].narrative)next.activations.splice(index,1);
     }else editAdvancedAbility(next,{dataset:{list:`activations.${index}.steps.${stepIndex}`,listAction:command}});
     if(!next.activations.length)return null;
     compileUniversalAbility(next);
@@ -396,11 +398,22 @@ export function mountUniversalEditor(host,item,{canSave,onSaved,initialSettings}
         const button=event.target.closest('[data-command]');
         if(!button)return;
         button.disabled=true;
-        const command=button.dataset.command;
+        let command=button.dataset.command;
         try{
             const previous=data;
             const stepIndex=Number(button.dataset.index);
             if(command==='recover'){await offerUniversalRecovery();return;}
+            if(command==='add'){
+                const selection=await foundry.applications.api.DialogV2.wait({
+                    window:{title:'Cadastrar novo efeito'},
+                    content:'<p>Escolha o tipo de cadastro.</p>',
+                    buttons:[{action:'effect',label:'Efeito automatizado',default:true,callback:()=> 'effect'},
+                        {action:'reaction',label:'Reação a ataque',callback:()=> 'reaction'},
+                        {action:'cancel',label:'Cancelar',callback:()=>null}],rejectClose:false
+                });
+                if(!selection)return;
+                if(selection==='reaction')command='new-reaction';
+            }
             if(command==='new-reaction'){
                 const draft=previous?structuredClone(previous):{schemaVersion:1,name:item.name,activations:[]};
                 const target=draft.activations.length;
@@ -440,15 +453,17 @@ export function mountUniversalEditor(host,item,{canSave,onSaved,initialSettings}
             }
             const draft=previous?structuredClone(previous):{schemaVersion:1,name:item.name,activations:[]};
             let target=index;
-            const creating=['add','activation'].includes(command);
-            if(!previous||command==='activation'||(command==='add'&&draft.activations[target]?.action==='passiva')){
+            const creating=command==='add';
+            if(!previous||command==='activation'||(command==='add'&&(draft.activations[target]?.action==='passiva'||draft.activations[target]?.attackReaction))){
                 target=draft.activations.length;
                 const settings=!previous?initialSettings?.():undefined;
-                draft.activations.push(newActivation('livre',settings));
+                const activation=newActivation('livre',settings);
+                if(command!=='add'&&activation.action!=='passiva')activation.narrative=true;
+                draft.activations.push(activation);
             }
             const row=draft.activations[target];
-            if(creating||!previous)row.steps.push(newEffect(row.action));
-            const kind=command==='json'?'json':command==='settings'?'settings':'effect';
+            if(creating)row.steps.push(newEffect(row.action));
+            const kind=command==='json'?'json':['settings','activation'].includes(command)?'settings':'effect';
             openUniversalWindow(item,{kind,previous,draft,index:target,stepIndex:creating?row.steps.length-1:stepIndex,
                 creating,canSave,onSaved:refresh});
         }catch(error){
