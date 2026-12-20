@@ -44,7 +44,7 @@ export const universalTriggers = Object.freeze({manual:'Manual',turnStart:'Iníc
     turnEnd:'Fim do próprio turno',roundStart:'Início da rodada',roundEnd:'Fim da rodada',
     equipar:'Equipamento colocado',desequipar:'Equipamento guardado',equipamento_usado:'Uso confirmado de equipamento',ultima_carga:'Última carga consumida',
     area_enter:'Entrada em área persistente',area_exit:'Saída de área persistente',
-    resourceThreshold:'Ao cruzar limiar de Fluxo',
+    resourceThreshold:'Ao cruzar limiar de Fluxo',beforeDying:'Antes de entrar em Morrendo',
     conditionGained:'Ao receber condição',conditionLost:'Ao perder condição',
     effectApplied:'Ao aplicar efeito ativo',effectEnded:'Ao encerrar efeito ativo',
     ataque_acertado:'Ataque confirmado',ataque_errado:'Erro confirmado',ataque_critico:'Crítico confirmado',inimigo_derrotado:'Derrota confirmada',reacao_usada:'Reação confirmada'});
@@ -52,7 +52,7 @@ export const universalTargetedTriggers=Object.freeze(['ataque','ataque_acertado'
 export const universalLifecycleTriggers=Object.freeze(['conditionGained','conditionLost','effectApplied','effectEnded']);
 export const universalRecharges = Object.freeze({nunca:'Sem recarga',manual:'Manual pelo mestre',turno:'Turno próprio',rodada:'Rodada',
     combate:'Combate',cena:'Cena',descanso_curto:'Descanso curto',descanso_longo:'Descanso longo',novo_dia:'Novo dia',
-    ...Object.fromEntries(Object.entries(universalTriggers).filter(([event])=>!['manual','turnStart','resourceThreshold'].includes(event))
+    ...Object.fromEntries(Object.entries(universalTriggers).filter(([event])=>!['manual','turnStart','resourceThreshold','beforeDying'].includes(event))
         .map(([event,label])=>['event:'+event,label]))});
 const legacyFormulaAliases=Object.fromEntries([
     ...Object.keys(universalTemporaryAttributes).filter(key=>key.endsWith('numero')).flatMap(key=>[[key,key.slice(0,-6)],[key.slice(0,-6),key.slice(0,-6)]]),
@@ -149,7 +149,7 @@ export function compileUniversalAbility(data) {
     const activations = new Set();
     const advanced = [];
     const plans = data.activations.map(activation => {
-        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction','ownEffect','narrative','durationText','autoGroup'], 'Ativação');
+        fields(activation, ['id', 'label', 'action', 'steps'], ['costs', 'options', 'maxTargets', 'tests', 'area', 'range','usage','trigger','requirements','threshold','effectName','bond','sharedUse','offer','attackFilter','route','attackReaction','ownEffect','narrative','durationText','autoGroup','survival'], 'Ativação');
         requireId(activation.id, 'Ativação', activations);
         requireText(activation.label, 'Ativação');
         if (!Object.hasOwn(universalActions, activation.action)) throw Error('Tipo de ação indisponível no cadastro experimental.');
@@ -171,6 +171,23 @@ export function compileUniversalAbility(data) {
                 !Object.hasOwn(universalRecharges,activation.usage.recharge)) throw Error('Configure um limite de usos inteiro e uma recarga válida.');
         }
         if (activation.trigger !== undefined && !Object.hasOwn(universalTriggers,activation.trigger)) throw Error('Gatilho inválido.');
+        if(activation.trigger==='beforeDying'){
+            fields(activation.survival,['recoverPercent'],['drain'],'Sobrevivência');
+            const {recoverPercent,drain=[]}=activation.survival;
+            if(!Number.isSafeInteger(recoverPercent)||recoverPercent<1||recoverPercent>100||
+                !Array.isArray(drain)||new Set(drain).size!==drain.length||
+                drain.some(resource=>resource==='pv'||!Object.hasOwn(universalResources,resource)))
+                throw Error('Configure uma recuperação percentual de PV e Fluxos distintos a zerar.');
+            const allowed=['id','label','action','steps','costs','usage','trigger','survival'];
+            if(Object.keys(activation).some(key=>!allowed.includes(key))||
+                activation.costs?.length||activation.usage?.limit!==1||activation.usage?.recharge!=='combate'||
+                activation.steps?.length!==1)throw Error('A prevenção de Morrendo exige um uso por combate, sem custo e com uma condição própria.');
+            const [step]=activation.steps;
+            if(step?.operation!=='condition'||Object.keys(step).some(key=>!['id','operation','condition'].includes(key))||
+                step.condition?.duration?.kind!=='combat'||step.condition.reapply!=='replace'||
+                Object.keys(step.condition).some(key=>!['name','duration','reapply','attributeFactors','resourceDamageMaximum'].includes(key)))
+                throw Error('Configure uma condição própria, substituível e com duração até o fim do combate.');
+        }else if(activation.survival!==undefined)throw Error('A regra de sobrevivência exige o gatilho antes de entrar em Morrendo.');
         if(activation.trigger==='resourceThreshold'){
             fields(activation.threshold,['resource','comparison','value'],['basis'],'Limiar de Fluxo');
             const {resource,comparison,value,basis}=activation.threshold;
@@ -546,6 +563,7 @@ export function compileUniversalAbility(data) {
         if(activation.ownEffect&&!plans.some(plan=>plan.steps.some(step=>step.id===activation.ownEffect.step&&step.condition)))
             throw Error('O requisito precisa apontar para uma condição da própria habilidade.');
     }
+    if(plans.filter(plan=>plan.survival).length>1)throw Error('Cadastre somente uma prevenção de Morrendo por habilidade.');
     const shared=new Map();
     for(const plan of plans){
         const rule=plan.sharedUse;if(!rule)continue;
@@ -639,6 +657,7 @@ function requirementMet({comparison,value},current) {
 }
 
 export function universalTriggerMatches(activation,event){
+    if(activation.trigger==='beforeDying')return false;
     if(activation.trigger!==event.type||!eventMatchesBond(activation,event))return false;
     if(event.type==='resourceThreshold'){
         const rule=activation.threshold;

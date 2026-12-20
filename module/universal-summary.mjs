@@ -21,10 +21,11 @@ export function universalActivationSummary(item){
         const show=!group||!seen.has(group);
         if(group)seen.add(group);
         return {id:group?'group:'+group:activation.id,name:activation.label,manual:show&&!activation.attackReaction&&activation.action!=='passiva'&&(!activation.trigger||activation.trigger==='manual'),
-            fields:[['Ação',universalActions[abilityAction(item,activation.action).action]],['Custo',costs(activation.costs)],
+            fields:[['Ação',activation.survival?'Passiva':universalActions[abilityAction(item,activation.action).action]],
+                ['Gatilho',activation.survival?'Antes de entrar em Morrendo':''],['Custo',costs(activation.costs)],
                 ['Reforços',activation.options.map(option=>option.label+' ('+costs(option.costs)+')').join(' · ')],
                 ['Alcance',activation.range?activation.range+' m':activation.area?activation.area.size+' m de área':'Conforme o efeito'],
-                ['Duração',activation.action==='passiva'?'Passiva':activation.durationText||[...durations].join(' · ')||'Instantânea'],
+                ['Duração',activation.survival?'Até o fim do combate':activation.action==='passiva'?'Passiva':activation.durationText||[...durations].join(' · ')||'Instantânea'],
                 ['Usos',activation.usage?.limit??'Sem limite'],['Recarga',activation.usage?universalRecharges[activation.usage.recharge]:'Sem recarga']],
             effects:activation.steps.map(step=>describeUniversalStep(step,activation))};
     });}catch(error){return [{name:'Cadastro de efeitos com erro',fields:[],effects:[error.message]}];}

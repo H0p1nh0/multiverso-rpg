@@ -33,6 +33,7 @@ import {registerUniversalEvents} from "./module/universal-events.mjs";
 import {registerUniversalJournal} from "./module/universal-journal.mjs";
 import {registerUniversalNarratives} from "./module/universal-narrative.mjs";
 import {registerUniversalSummons} from "./module/universal-summons.mjs";
+import {registerUniversalSurvival} from "./module/universal-survival.mjs";
 import {registerCombatTools} from "./module/combat-tools.mjs";
 import {PersonagemData, MultiversoItemData} from "./module/data-models.mjs";
 import {MultiversoItemSheet} from "./module/item-sheet.mjs";
@@ -58,6 +59,7 @@ Hooks.once("init", () => {
   registerSpellInterception();
   registerCombatChatPresentation();
   registerCombatWindows();
+  registerUniversalSurvival();
   registerUniversalEvents();
   registerCreatureBonds();
   registerUniversalJournal();

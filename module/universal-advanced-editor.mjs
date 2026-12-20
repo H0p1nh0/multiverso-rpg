@@ -158,7 +158,7 @@ export function renderUniversalSettings(draft, activationIndex, {simple=false, c
     return name+control(p + '.label', 'Nome da ativação', activation.label) +
         control(p + '.action', 'Ação', activation.action, Object.fromEntries(Object.entries(universalActions).filter(([key])=>key!=='passiva'))) +
         control(p+'.durationText','Duração declarada (opcional)',activation.durationText??'') +
-        (simple?'':control(p+'.trigger','Gatilho',activation.trigger??'manual',universalTriggers)) +
+        (simple?'':control(p+'.trigger','Gatilho',activation.trigger??'manual',Object.fromEntries(Object.entries(universalTriggers).filter(([id])=>id!=='beforeDying'||activation.trigger===id)))) +
         section('Movimentação avançada',
             toggleBlock(p+'.route','Planejar percurso',activation.route)+(activation.route?
                 control(p+'.route.distance','Distância total (m)',activation.route.distance,null,'number')+

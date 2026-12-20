@@ -41,7 +41,7 @@ export async function applyPvDamage(actor,value,{receipt={}}={}){
     else await e.update({name:`PV Temporário (${next}/${f.max})`,[`flags.${NS}.${FLAG}.remaining`]:next},{[INTERNAL]:true});
   }
   const after=Math.max(0,before-amount);await actor.update({'system.pv_atual':after,...receipt});
-  return {before,after,absorbed};
+  return {before,after:current(actor),absorbed};
 }
 const processing=new Set();
 // A troca de cena pode acontecer sem que a tela do mestre acompanhe o canvas.
