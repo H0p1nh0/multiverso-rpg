@@ -22,12 +22,10 @@ Para cadastrar um efeito, abra a aba **Efeitos** de uma habilidade e escolha **C
 
 ![Janela de exemplo com a prévia de um efeito de dano no modo Simples](docs/editor-de-efeitos.png)
 
-## Novidades da versão 1.1.2
+## Novidades da versão 1.1.3
 
-- Configuração de ação, custos, limites e recarga para habilidades narrativas sem efeitos automatizados. Reações a ataques ficam no fluxo de cadastro de efeitos.
-- Natureza da ativação e classificação da interação em campos independentes, com compatibilidade para magias Friendly e cadastros existentes.
-- Ataques naturais vinculados a traços de espécie, fórmulas numéricas no chat e valores de Esquiva e Bloqueio calculados pela mesma lógica das rolagens.
-- Seleção de alvos com tokens visíveis na cena, tooltip do cadeado de edição e cartões de descanso responsivos.
+- Cards de ataque exibem fórmulas de dano legíveis e mantêm os dados expansíveis no padrão nativo.
+- O Motor Universal pode aplicar uma passiva configurada antes de Morrendo, com limite por combate, como no Instinto de Sobrevivência da Bestialização II.
 
 ## Instalação
 
@@ -43,7 +41,7 @@ https://github.com/H0p1nh0/multiverso-rpg/releases/latest/download/system.json
 
 ## Atualização e compatibilidade
 
-A versão 1.1.2 é destinada ao Foundry VTT **14** e foi verificada no **Build 369**. O identificador de instalação é `multiverso-rpg`.
+A versão 1.1.3 é destinada ao Foundry VTT **14** e foi verificada no **Build 369**. O identificador de instalação é `multiverso-rpg`.
 
 Antes de atualizar, faça backup dos dados do mundo pelo Setup e conserve o pacote da versão anterior. Em **Game Systems**, procure **Multiverso RPG** e verifique a atualização. Para uma instalação manual anterior, use o manifesto acima para receber atualizações pelo canal oficial. Confira uma cópia do mundo antes da primeira sessão.
 

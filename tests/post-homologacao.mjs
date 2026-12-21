@@ -70,10 +70,20 @@ test('alvo marcado e NPC visível são selecionáveis sem expor tokens ocultos o
  assert.deepEqual(pick.map(entry=>entry.name),['nome do token','ally']);
  assert.equal(pick[0].selected,true);
 });
-test('chat mostra termos numéricos e preserva a expressão real de crítico ou defesa',()=>{
+test('chat mostra referências como seus valores numéricos',()=>{
  assert.equal(rollDetails(22,{data:{cutnumero:10}},'1d20 + @cutnumero').formula,'1d20 + 10');
- assert.equal(weaponDamageFormulaLabel({damageFormula:'1d10',guaranteedEnabled:true,guaranteedBonus:'0'},{guaranteed:3},null,'real'),'1d10 + 3');
- assert.equal(weaponDamageFormulaLabel({damageFormula:'2d8',guaranteedEnabled:true,guaranteedBonus:'0'},{guaranteed:5},null,'real'),'2d8 + 5');
- assert.equal(weaponDamageFormulaLabel({damageFormula:'2d8'},{guaranteed:5,critical:true},null,'(2d8) * 2 + 5'),'(2d8) * 2 + 5');
 });
 
+test('fórmula de dano exibe os dados e o bônus garantido sem operações redundantes',()=>{
+ assert.equal(weaponDamageFormulaLabel('max(0,floor((1d10 + 1d4))) + max(0,floor(2 + (0)))'),'1d10 + 1d4 + 2');
+ assert.equal(weaponDamageFormulaLabel('max(0, floor((2d8))) + max(0, floor(5 + (3)))'),'2d8 + 5 + 3');
+ assert.equal(weaponDamageFormulaLabel('max(0, floor((2d8))) + max(0, floor(0 + (0)))'),'2d8');
+});
+
+test('apresentação do dano preserva a ordem do crítico, os limites e o arredondamento da defesa',()=>{
+ assert.equal(weaponDamageFormulaLabel('max(0,floor((1d10))) + (1d10)'),'1d10 + (1d10)');
+ assert.equal(weaponDamageFormulaLabel('(max(0,floor((1d10 + 1d4)))) * 2 + max(0,floor(2 + (0)))'),'(1d10 + 1d4) * 2 + 2');
+ assert.equal(weaponDamageFormulaLabel('max(0,(floor((max(0,floor((2d8))) + max(0,floor(5 + (0))))/2)) - 3)'),'[(⌊(2d8 + 5)/2⌋) - 3 (mín. 0)]');
+ assert.equal(weaponDamageFormulaLabel('max(0,floor((1d4 - 5)))'),'[⌊(1d4 - 5)⌋ (mín. 0)]');
+ assert.equal(weaponDamageFormulaLabel('2d8 * 2 + 5'),'2d8 * 2 + 5');
+});

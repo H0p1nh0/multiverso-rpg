@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+
+- Cards de ataque exibem fórmulas de dano legíveis, preservando o cálculo, os dados expansíveis e os controles de aplicação.
+- O Motor Universal aceita passivas configuradas para impedir a entrada em Morrendo uma vez por combate, como o Instinto de Sobrevivência de Bestialização II.
+
 ## 1.1.2 — 2026-12-16
 
 ### Motor Universal

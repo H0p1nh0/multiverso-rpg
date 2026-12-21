@@ -593,7 +593,7 @@ export function nativeCombatCard(item,state,attack,damage=null,detailed=null){
  const outcome=damage?.redirected?'Projétil redirecionado':state.status==='miss'?(defense?.cancelled||defense?.succeeded?'Defendido':'Erro'):
   (damage?.critical||state.critical)?'Crítico':defense?.partial?'Defesa parcial':damage||defense&&defense.choice!=='manual'?'Acerto':'Ataque pendente';
  const metric=combatMetric('Ataque',state.attackTotal,rollDetails(state.attackTotal,attack,attack?.formula??state.attackFormula));
- const damageMetric=damage?combatMetric('Dano',damage.total,rollDetails(damage.total,detailed,damage.formulaLabel??detailed?.formula),
+ const damageMetric=damage?combatMetric('Dano',damage.total,rollDetails(damage.total,detailed,weaponDamageFormulaLabel(damage.formulaLabel??detailed?.formula)),
     'data-mv-native-damage-result title="Aplicar dano com o botão direito"') : '';
  return combatCard({name:item.name,source:item.parent.name,img:item.img,target:state.targetName,status:outcome,
     attack:metric,damage:damageMetric,description:item.system?.descricao});
@@ -761,11 +761,42 @@ function damageExpression(cfg,actor,natural){
  }
  return {formula,critical,rule,guaranteed};
 }
-export function weaponDamageFormulaLabel(cfg,info,defense,resolved){
- const dice=normalizedFormula(cfg.damageFormula);
- if(!/^\d+d\d+$/i.test(dice)||info.critical||defense?.partial||defense?.naturalReduction||
-    cfg.guaranteedEnabled&&Number(cfg.guaranteedBonus)!==0)return resolved;
- return info.guaranteed?dice+' + '+info.guaranteed:dice;
+// Simplifica somente a apresentação da fórmula avaliada pelo Foundry.
+// Uma soma de inteiros não negativos e dados simples já respeita piso e mínimo.
+export function weaponDamageFormulaLabel(formula){
+ if(typeof formula!=='string')return formula;
+ const wrapper=/max\(\s*0\s*,\s*floor\(\s*|max\(\s*0\s*,\s*|floor\(\s*/;
+ const match=wrapper.exec(formula);
+ if(!match)return formula;
+ const start=match.index+match[0].length;
+ let depth=match[0].startsWith('max')&&match[0].includes('floor')?2:1;
+ const endOfValue=depth;
+ let end=start;
+ for(;end<formula.length;end++){
+  if(formula[end]==='(')depth++;
+  if(formula[end]===')'&&--depth<endOfValue)break;
+ }
+ let tail=end+1;
+ if(endOfValue===2){
+  while(/\s/.test(formula[tail]??''))tail++;
+  if(formula[tail++]!==')')return formula;
+ }
+ if(end===formula.length)return formula;
+ const value=formula.slice(start,end).trim();
+ const simple=value.replace(/^\(([^()]*)\)$/,'$1').replace(/\((\d+)\)/g,'$1');
+ let label;
+ if(/^(?:\d*d\d+|\d+)(?:\s*\+\s*(?:\d*d\d+|\d+))*$/i.test(simple)){
+  label=simple.split(/\s*\+\s*/).filter(term=>!/^0+$/.test(term)).join(' + ')||'0';
+  if(/^\s*\*/.test(formula.slice(tail))&&label.includes(' + '))label='('+label+')';
+ }else{
+  const nested=weaponDamageFormulaLabel(value);
+  const rounded=match[0].includes('floor')?'⌊'+nested+'⌋':nested;
+  label=match[0].startsWith('max')?'['+rounded+' (mín. 0)]':rounded;
+ }
+ const rest=weaponDamageFormulaLabel(formula.slice(tail));
+ if(!formula.slice(0,match.index).trim()&&label==='0'&&/^\s*\+\s*/.test(rest))return rest.replace(/^\s*\+\s*/,'');
+ if(label==='0'&&!rest&&/\+\s*$/.test(formula.slice(0,match.index)))return formula.slice(0,match.index).replace(/\s*\+\s*$/,'');
+ return formula.slice(0,match.index)+label+rest;
 }
 export async function rollPendingWeaponDamage(messageId,item,current){
  const actor=item.parent;
@@ -784,7 +815,7 @@ export async function rollPendingWeaponDamage(messageId,item,current){
    damageType:cfg.damageType==='outro'?cfg.customDamageType:cfg.damageType,damageOrigin:cfg.damageOrigin,
    profile:current.profile,total,critical:info.critical,guaranteed:cfg.guaranteedEnabled?info.guaranteed:null,
    multiplier:info.critical&&info.rule.mode==='multiplier'?info.rule.multiplier:null,
-   formulaLabel:weaponDamageFormulaLabel(cfg,info,current.defense,damage.formula)};
+   formulaLabel:weaponDamageFormulaLabel(damage.formula)};
  return {damage,detail};
 }
 async function resolveNativeItemAttack(message,operation){
@@ -909,10 +940,8 @@ function addNativeItemActions(message,root){
   // fórmula real, dados e resultado para conferência e aplicação de dano.
   const visibleFormula=root.querySelector('[data-mv-native-damage-result] .dice-formula');
   if(visibleFormula && damage.formulaLabel){
-    if(!visibleFormula.dataset.mvTechnicalFormula)visibleFormula.dataset.mvTechnicalFormula=visibleFormula.textContent;
     const actual=message.rolls?.at(-1)?.formula;
-    visibleFormula.title=actual??visibleFormula.dataset.mvTechnicalFormula;
-    visibleFormula.textContent=damage.formulaLabel.includes('Dano Garantido')&&actual?actual:damage.formulaLabel;
+    visibleFormula.textContent=weaponDamageFormulaLabel(damage.formulaLabel.includes('Dano Garantido')&&actual?actual:damage.formulaLabel);
   }
   if(root.querySelector('.mv-item-native-actions'))return;
   const panel=document.createElement('div');
